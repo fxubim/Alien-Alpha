@@ -94,12 +94,13 @@ export function analyze(c: Coin, now: number, wallets = { kol: 0, smart: 0 }): R
   return { score, verdict, parts, blocks: bl, risks, text: story(c, parts, bl, risks, verdict, need, score) };
 }
 
+const low = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s[0].toLowerCase() + s.slice(1));
 function story(c: Coin, parts: Part[], bl: string[], risks: string[], v: string, need: number, score: number): string {
-  if (bl.length) return `Tidak lolos: ${bl[0][0].toLowerCase()}${bl[0].slice(1)}.`;
+  if (bl.length) return `Tidak lolos: ${low(bl[0])}.`;
   const by = [...parts].sort((a, b) => b.got / b.max - a.got / a.max);
-  const best = by.slice(0, 2).map((p) => `${p.label.toLowerCase()} (${p.note})`).join(" dan ");
+  const best = by.slice(0, 2).map((p) => `${low(p.label)} (${p.note})`).join(" dan ");
   const weak = by[by.length - 1];
   const head = v === "call" ? `Paling kuat di ${best}.` : score >= need ? `Skornya cukup, tapi belum ada bukti pembeli organik. Paling kuat di ${best}.` : `Skor ${score}, call butuh ${need}. Paling kuat di ${best}.`;
-  const tail = risks.length ? ` Waspadai: ${risks[0][0].toLowerCase()}${risks[0].slice(1)}.` : ` Paling lemah di ${weak.label.toLowerCase()} (${weak.note}).`;
+  const tail = risks.length ? ` Waspadai: ${low(risks[0])}.` : ` Paling lemah di ${low(weak.label)} (${weak.note}).`;
   return head + tail;
 }
