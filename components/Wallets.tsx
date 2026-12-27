@@ -29,11 +29,11 @@ export default function Wallets({ s, sel, pick }: { s: State; sel: string | null
       <section><h2>Koin yang mereka beli dan jual</h2><div className="scroll"><table>
         <thead><tr><th>Koin</th><th>Dompet</th><th>Beli</th><th>Jual</th><th>Bersih</th><th>Market cap</th></tr></thead>
         <tbody>{board.map((x) => { const c = s.coins[x.id], net = x.b - x.s; return <tr key={x.id} className={x.id === sel ? "on" : ""} onClick={() => pick(x.id)}>
-          <td><button className="coin"><Logo src={c?.ic} s={c?.s ?? "?"} /><span><b>{c?.s ?? short(x.id)}</b><small className="clip">{[...x.w.keys()].slice(0, 3).join(", ")}{x.w.size > 3 && ` +${x.w.size - 3}`}</small></span></button></td>
+          <td><button className="coin"><Logo src={c?.ic} s={c?.s || "?"} /><span><b>{c?.s || short(x.id)}</b><small className="clip">{[...x.w.keys()].slice(0, 3).join(", ")}{x.w.size > 3 && ` +${x.w.size - 3}`}</small></span></button></td>
           <td>{x.w.size}</td><td className="up">{x.b ? usd(x.b) : "–"}</td><td className="dn">{x.s ? usd(x.s) : "–"}</td><td className={net >= 0 ? "up" : "dn"}>{net >= 0 ? "+" : "−"}{usd(Math.abs(net))}</td><td>{c ? usd(c.mc) : "–"}</td></tr>; })}</tbody></table></div></section>
       <section><h2>Transaksi terbaru</h2><ul className="tape">{list.slice(0, 60).map((t) => { const c = s.coins[t.mint]; return <li key={t.id + t.w}>
         <span className={`side ${t.side}`}>{t.side === "b" ? "Beli" : "Jual"}</span>
-        <button className="link" onClick={() => pick(t.mint)}>{c?.s ?? short(t.mint)}</button>
+        <button className="link" onClick={() => pick(t.mint)}>{c?.s || short(t.mint)}</button>
         <b>{usd(t.usd)}</b><span className="nm clip"><a href={`https://solscan.io/account/${t.w}`} target="_blank" rel="noreferrer">{t.nm}</a><small>{t.k === "kol" ? "KOL" : "Smart wallet"}</small></span>
         <a className="mut" href={`https://solscan.io/tx/${t.id}`} target="_blank" rel="noreferrer" title="Lihat transaksi di Solscan">{age(s.now - t.t)}</a></li>; })}</ul></section>
     </div>}

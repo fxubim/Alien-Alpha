@@ -40,7 +40,7 @@ export default function Calls({ s, sel, pick }: { s: State; sel: string | null; 
     {view === "pantau" && (watch.length ? <div className="scroll"><table>
       <thead><tr><th>Koin</th><th>Skor</th><th>Market cap</th><th>Ke $1M</th><th>5 mnt</th><th>1 jam</th><th>Likuiditas</th><th>Pemegang</th><th>Trader 5 mnt</th><th>KOL dan smart</th></tr></thead>
       <tbody>{watch.map(({ c, r, kol, smart }) => <tr key={c.id} {...tr(c.id)}>
-        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s}</b><small>{age(s.now - c.t)}</small></span></button></td>
+        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s || "Tanpa nama"}</b><small>{age(s.now - c.t)}</small></span></button></td>
         <td><Score x={r.score} v="pantau" /></td><td>{usd(c.mc)}</td><td>{times(REF / c.mc)}</td><td><Pct x={c.m5.pc} /></td><td><Pct x={c.h1.pc} /></td>
         <td>{usd(c.liq)}</td><td>{int(c.h)}</td><td>{int(c.m5.tr)}</td><td>{kol + smart ? <span className={kol + smart > 0 ? "up" : "dn"}>{kol + smart > 0 ? `${kol + smart} beli` : `${-kol - smart} jual`}</span> : <span className="mut">–</span>}</td></tr>)}</tbody></table></div>
       : <Empty>Belum ada koin dengan skor 50 ke atas yang lolos syarat aman.</Empty>)}

@@ -19,7 +19,7 @@ export default function Detail({ s, id, close }: { s: State; id: string | null; 
     <aside className="detail" aria-label={`Analisa ${c.s}`}>
       <header>
         <Logo src={c.ic} s={c.s} size={40} />
-        <div className="grow"><h2>{c.s}</h2><p className="mut clip">{c.n}</p></div>
+        <div className="grow"><h2>{c.s || short(id)}</h2><p className="mut clip">{c.n}</p></div>
         <button className="x" onClick={close} aria-label="Tutup analisa">✕</button>
       </header>
       <div className="acts">

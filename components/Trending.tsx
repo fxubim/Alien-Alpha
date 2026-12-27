@@ -15,7 +15,7 @@ export default function Trending({ s, sel, pick }: { s: State; sel: string | nul
     {list.length ? <div className="scroll"><table>
       <thead><tr><th>Koin</th><th>Ramai</th><th>Muncul di</th><th>Market cap</th><th>1 jam</th><th>24 jam</th><th>Volume 24 jam</th><th>Trader 1 jam</th><th>Dipantau</th></tr></thead>
       <tbody>{list.slice(0, 60).map((x) => { const c = s.coins[x.id]; return <tr key={x.id} className={x.id === sel ? "on" : ""} onClick={() => pick(x.id)}>
-        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s}</b><small>{age(s.now - c.t)}</small></span></button></td>
+        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s || "Tanpa nama"}</b><small>{age(s.now - c.t)}</small></span></button></td>
         <td><Score x={x.score} /></td>
         <td className="lists">{x.src.map((q) => <span key={q.k}>{LISTS[q.k].label} <b>#{q.rank}</b></span>)}</td>
         <td>{usd(c.mc)}</td><td><Pct x={c.h1.pc} /></td><td><Pct x={c.pc24} /></td><td>{usd(c.v24)}</td><td>{int(c.h1.tr)}</td>
