@@ -4,12 +4,12 @@ import { Engine } from "./engine";
 import type { Saved, State } from "./types";
 
 const kols = kol.wallets.filter((k) => k.chain === "solana");
-const air = new BroadcastChannel("alien-early");
+const air = new BroadcastChannel("alien-alpha");
 air.onmessage = (e) => postMessage(e.data);
 
 const db = new Promise<IDBDatabase | null>((res) => {
   try {
-    const q = indexedDB.open("alien-early", 1);
+    const q = indexedDB.open("alien-alpha", 1);
     q.onupgradeneeded = () => q.result.createObjectStore("kv");
     q.onsuccess = () => res(q.result);
     q.onerror = () => res(null);
@@ -42,5 +42,5 @@ async function main() {
   setInterval(() => kv("readwrite", (o) => o.put(e.save(), "state")), 20_000);
 }
 // Tab kedua hanya menonton tab pertama, supaya sumber data tidak dipanggil dua kali.
-if (navigator.locks) navigator.locks.request("alien-early", () => { main(); return new Promise(() => {}); });
+if (navigator.locks) navigator.locks.request("alien-alpha", () => { main(); return new Promise(() => {}); });
 else main();

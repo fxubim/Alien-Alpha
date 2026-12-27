@@ -1,4 +1,4 @@
-# Alien Early (nama sementara)
+# Alien Alpha
 
 Screener koin Solana yang baru rilis. Terpisah dari Alien Scope, Alien Call, dan Alien IHSG.
 

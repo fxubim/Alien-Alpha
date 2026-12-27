@@ -43,7 +43,7 @@ export default function App() {
 
   return <>
     <header className="top">
-      <h1><svg viewBox="0 0 24 24" aria-hidden><path d="M2 5h20" className="ln" /><path d="M3 20c7 0 11-4 15-11" /><circle cx="18.500" cy="8.500" r="2.200" /></svg>Alien Early</h1>
+      <h1><svg viewBox="0 0 24 24" aria-hidden><path d="M2 5h20" className="ln" /><path d="M3 20c7 0 11-4 15-11" /><circle cx="18.500" cy="8.500" r="2.200" /></svg>Alien Alpha</h1>
       <nav aria-label="Halaman">{TABS.map(([k, t]) => <button key={k} aria-current={k === tab ? "page" : undefined} onClick={() => go(k)}>{t}</button>)}</nav>
       <div className="stat">
         <button aria-pressed={sound} onClick={() => { audio.current ??= new AudioContext(); audio.current.resume(); setSound(!sound); }}>{sound ? "Bunyi call nyala" : "Bunyi call mati"}</button>
