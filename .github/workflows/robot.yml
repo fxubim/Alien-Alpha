@@ -1,0 +1,40 @@
+name: Robot pencatat
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: robot
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  catat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Ambil catatan terakhir
+        run: |
+          mkdir -p data
+          if git fetch --depth 1 origin data; then git show FETCH_HEAD:state.json > data/state.json || rm -f data/state.json; fi
+      - name: Pantau 13 menit, simpan tiap 3 menit
+        run: |
+          publish() {
+            [ -s data/state.json ] || return 0
+            rm -rf /tmp/out && mkdir /tmp/out && cp data/state.json /tmp/out/ && cd /tmp/out
+            echo '{"git":{"deploymentEnabled":false}}' > vercel.json
+            git init -q -b data && git add -A
+            git -c user.name=robot -c user.email=robot@users.noreply.github.com commit -qm "data $(date -u +%FT%TZ)"
+            git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+            cd - >/dev/null
+          }
+          npm run robot -- 13 & pid=$!
+          while kill -0 $pid 2>/dev/null; do sleep 30; n=$((${n:-0}+1)); [ $((n % 6)) -eq 0 ] && publish || true; done
+          wait $pid
+          publish
+        env:
+          GH_TOKEN: ${{ github.token }}

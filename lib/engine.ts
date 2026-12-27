@@ -1,0 +1,427 @@
+import { follow, KEEP, mergeCalls, newCall, RULES } from "./calls";
+import { alive, analyze, DAY, FLOOR, HOUR, MIN, REF, toCoin } from "./score";
+import { tradeAccounts } from "./pda";
+import { notable, rankTrend } from "./trend";
+import type { Call, Coin, Meta, Row, Saved, Smart, SrcState, State, Trade, Trend } from "./types";
+import { matchTrades, netWallets, parseTrade } from "./wallets";
+
+const JUP = "https://lite-api.jup.ag/tokens/v2/";
+const DEXS = "https://api.dexscreener.com/";
+const GT = "https://api.geckoterminal.com/api/v2/networks/solana/";
+const CG = "https://api.coingecko.com/api/v3/";
+const PUMP = "wss://pumpportal.fun/api/data";
+const RPC = "https://solana.api.pocket.network";
+const SOL = "So11111111111111111111111111111111111111112";
+const ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export interface Kol { name: string; address: string }
+interface Path { a: string; w: string; nm: string; k: Trade["k"] }
+interface Opt { by: Call["by"]; kols: Kol[]; onState?: (s: State) => void; log?: (s: string) => void }
+
+/** Antrean satu sumber: panggilan berjarak, dan mundur sendiri saat sumbernya membatasi. */
+class Source {
+  state: SrcState = { ok: 0, err: null };
+  private gate: Promise<unknown> = Promise.resolve();
+  private wait = 0;
+  constructor(public name: string, private gap: number) {}
+  call<T>(url: string, init?: RequestInit): Promise<T> {
+    const run = this.gate.then(async () => {
+      try {
+        const r = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+        if (r.status === 429) throw new Error(`${this.name} dibatasi sementara`);
+        if (!r.ok) throw new Error(`${this.name} menjawab ${r.status}`);
+        const j = (await r.json()) as T;
+        this.state = { ok: Date.now(), err: null };
+        this.wait = 0;
+        return j;
+      } catch (e) {
+        this.wait = Math.min(60_000, this.wait ? this.wait * 2 : 5_000);
+        this.state = { ...this.state, err: (e as Error).name === "TimeoutError" ? "tidak menjawab" : (e as Error).message };
+        throw e;
+      }
+    });
+    this.gate = run.catch(() => {}).then(() => sleep(this.gap + this.wait));
+    return run;
+  }
+}
+
+/** Seberapa sering sebuah koin perlu dibaca ulang. null = sudah mati, buang. */
+export function every(c: Coin, now: number, kept: boolean): number | null {
+  const age = now - c.t;
+  if (kept) return c.m5.tr >= 5 ? 45_000 : 2 * MIN;
+  if (age > DAY) return null;
+  if (age < 45 * MIN) return c.chk && c.m5.tr < 3 && age > 6 * MIN ? 12 * MIN : age < 10 * MIN ? 2 * MIN : c.m5.tr >= 8 ? MIN : 5 * MIN;
+  if (c.m5.tr >= 8) return MIN;
+  if (c.m5.tr >= 2 || c.h >= 100) return 6 * MIN;
+  return age > 3 * HOUR || c.mc < FLOOR ? null : 20 * MIN;
+}
+
+export class Engine {
+  coins = new Map<string, Coin>(); // koin di bawah 24 jam
+  ref = new Map<string, Coin>(); // koin lain yang disebut dompet atau daftar trending
+  calls: Call[] = [];
+  control: Call[] = [];
+  trades = new Map<string, Trade>();
+  smart: Smart[] = [];
+  trend: Trend[] = [];
+  metas: Meta[] = [];
+  hours: Saved["hours"] = {};
+  since = Date.now();
+  robotAt: number | null = null;
+  day: State["day"] = null;
+  solUsd = 0;
+
+  private started = Date.now();
+  private born: number[] = [];
+  private wanted = new Set<string>();
+  private asked = new Map<string, number>();
+  private lists: Record<string, string[]> = {};
+  private watch = new Map<string, number>();
+  private cgMap = new Map<string, string | null>();
+  private pools = new Map<string, string | null>();
+  private lastSig = new Map<string, string>();
+  private lastRead = new Map<string, number>();
+  private active = new Map<string, number>();
+  private pending: { sig: string; t: number; p: Path; n: number }[] = [];
+  private flip = false;
+  private kolPaths: Path[];
+  private kolSet: Set<string>;
+  private lastGt = new Map<string, number>();
+  private stopped = false;
+  private ws?: WebSocket;
+  private jup = new Source("Jupiter", 2_150);
+  private dex = new Source("DexScreener", 1_100);
+  private gt = new Source("GeckoTerminal", 10_000);
+  private cg = new Source("CoinGecko", 9_000);
+  private rpc = new Source("Node Solana", 1_050);
+  private pump = new Source("PumpPortal", 0);
+
+  constructor(private o: Opt) {
+    this.kolSet = new Set(o.kols.map((k) => k.address));
+    this.kolPaths = o.kols.flatMap((k) => tradeAccounts(k.address).map((a) => ({ a, w: k.address, nm: k.name, k: "kol" as const })));
+  }
+
+  /** Isi awal dari catatan robot atau simpanan browser. Boleh dipanggil berulang. */
+  seed(s: Partial<Saved>, robot = false) {
+    const now = Date.now();
+    for (const c of s.coins ?? []) if (now - c.t < DAY && (this.coins.get(c.id)?.up ?? 0) < c.up) this.coins.set(c.id, c);
+    for (const c of s.ref ?? []) if (!this.coins.has(c.id) && (this.ref.get(c.id)?.up ?? 0) < c.up) this.ref.set(c.id, c);
+    this.calls = mergeCalls(this.calls, s.calls ?? []).filter((x) => x.rv === RULES && now - x.t < KEEP);
+    this.control = mergeCalls(this.control, s.control ?? []).filter((x) => x.rv === RULES && now - x.t < KEEP);
+    for (const t of s.trades ?? []) if (now - t.t < 2 * DAY) this.trades.set(t.id + t.w, t);
+    if (s.smart?.length) this.smart = s.smart;
+    if (s.trend?.length && (!this.trend.length || (robot && Object.keys(this.lists).length < 4))) this.trend = s.trend;
+    if (!this.metas.length && s.metas) this.metas = s.metas;
+    if (robot) {
+      this.robotAt = s.at ?? null;
+      const h = Object.entries(s.hours ?? {}).filter(([k]) => now - Number(k) * HOUR < DAY);
+      this.day = h.length ? { born: h.reduce((a, [, x]) => a + x[0], 0), checked: h.reduce((a, [, x]) => a + x[1], 0) } : null;
+    } else if (s.hours) { this.hours = s.hours; this.since = s.since ?? this.since; }
+  }
+
+  start() {
+    this.listen();
+    this.loop(() => this.stepJup(), 100);
+    this.loop(() => this.stepTrend(), 60_000);
+    this.loop(() => this.stepCg(), 5 * MIN);
+    this.loop(() => this.stepWallet(), 200);
+    this.loop(() => this.stepGt(), 200);
+    this.loop(async () => this.publish(), 2_000);
+  }
+  stop() {
+    this.stopped = true;
+    this.ws?.close();
+  }
+  private async loop(fn: () => Promise<unknown>, gap: number) {
+    while (!this.stopped) {
+      try { await fn(); } catch (e) { this.o.log?.((e as Error).message); await sleep(1_000); }
+      await sleep(gap);
+    }
+  }
+
+  /* ---------- kelahiran koin, langsung ---------- */
+  private listen(retry = 2_000) {
+    if (this.stopped || typeof WebSocket === "undefined") return;
+    const ws = (this.ws = new WebSocket(PUMP));
+    let next = retry, last = Date.now();
+    const dog = setInterval(() => { if (Date.now() - last > 60_000) ws.close(); }, 15_000); // sambungan diam = putus
+    ws.onopen = () => { for (const method of ["subscribeNewToken", "subscribeMigration"]) ws.send(JSON.stringify({ method })); };
+    ws.onmessage = (e) => {
+      last = Date.now();
+      let m: any;
+      try { m = JSON.parse(String(e.data)); } catch { return; }
+      if (!ADDR.test(m?.mint ?? "")) return;
+      next = 2_000;
+      this.pump.state = { ok: last, err: null };
+      if (m.txType === "create") this.birth(m, last);
+      else this.wanted.add(m.mint); // baru lulus dari bonding curve: baca sekarang juga
+    };
+    ws.onclose = () => {
+      clearInterval(dog);
+      if (this.stopped) return;
+      this.pump.state = { ...this.pump.state, err: "terputus, menyambung lagi" };
+      setTimeout(() => this.listen(Math.min(60_000, next * 2)), next);
+    };
+    ws.onerror = () => ws.close();
+  }
+  private birth(m: any, now: number) {
+    if (this.coins.has(m.mint)) return;
+    const c = toCoin({ id: m.mint, name: m.name, symbol: m.symbol, createdAt: new Date(now).toISOString(), launchpad: "pump.fun", dev: m.traderPublicKey, mcap: (m.marketCapSol ?? 0) * this.solUsd }, now);
+    if (c) this.coins.set(c.id, c);
+    this.countBirth(now);
+  }
+  private countBirth(now: number) {
+    this.born.push(now);
+    this.hour(now)[0]++;
+  }
+  private hour(now: number) {
+    return (this.hours[Math.floor(now / HOUR)] ??= [0, 0]);
+  }
+
+  /* ---------- Jupiter: angka tiap koin ---------- */
+  private take(raw: unknown, now = Date.now()): string[] {
+    const ids: string[] = [];
+    for (const t of Array.isArray(raw) ? raw : []) {
+      const old = this.coins.get(t?.id);
+      const c = toCoin(t, now, (old?.chk ?? 0) + 1);
+      if (!c) continue;
+      if (c.id === SOL) this.solUsd = c.p;
+      ids.push(c.id);
+      if (now - c.t > DAY) { this.ref.set(c.id, c); this.coins.delete(c.id); continue; }
+      if (!old && now - c.t < 3 * MIN) this.countBirth(now);
+      if (!old?.chk) this.hour(now)[1]++;
+      this.coins.set(c.id, c);
+    }
+    return ids;
+  }
+  private turn = 0;
+  private readonly tops: [string, number, string?][] = [
+    ["toptrending/5m", 70_000, "jup5"], ["toptrending/1h", 100_000, "jup1"], ["toptraded/5m", 90_000], ["toptraded/1h", 3 * MIN],
+    ["toporganicscore/5m", 2 * MIN], ["toporganicscore/1h", 4 * MIN], ["toptraded/24h", 10 * MIN],
+  ];
+  private async stepJup() {
+    const now = Date.now(), last = (k: string) => this.asked.get(k) ?? 0;
+    if (!this.solUsd) { this.take(await this.jup.call(`${JUP}search?query=${SOL}`)); return; }
+    if (now - last("recent") > 12_000) {
+      this.asked.set("recent", now);
+      this.take(await this.jup.call(`${JUP}recent`));
+      return;
+    }
+    // selang-seling antara daftar teratas dan pembacaan ulang supaya koin yang sudah dipantau tidak kelaparan
+    if (this.turn++ % 2 === 0) {
+      const due = this.tops.map((x) => [x, (now - last(x[0])) / x[1]] as const).filter((x) => x[1] >= 1).sort((a, b) => b[1] - a[1])[0];
+      if (due) {
+        const [path, , list] = due[0];
+        this.asked.set(path, now);
+        const ids = this.take(await this.jup.call(`${JUP}${path}?limit=100`));
+        if (list) { this.lists[list] = ids.filter((id) => { const c = this.get(id); return c && notable(c); }); this.rank(); }
+        return;
+      }
+    }
+    const ids = [...this.wanted].slice(0, 60), pick = new Set(ids), kept = this.kept(now);
+    const due: [string, number][] = [];
+    for (const c of this.coins.values()) {
+      const e = every(c, now, kept.has(c.id));
+      if (e !== null && !pick.has(c.id) && !(c.chk === 0 && now - c.t < 75_000)) due.push([c.id, (now - c.up) / e]);
+    }
+    for (const id of kept) { const c = this.ref.get(id); if (c && !pick.has(id)) due.push([id, (now - c.up) / (3 * MIN)]); }
+    for (const [id, d] of due.sort((a, b) => b[1] - a[1])) { if (d < 1 || pick.size >= 100) break; pick.add(id); }
+    if (!pick.size) return void (await sleep(500));
+    for (const id of pick) this.wanted.delete(id);
+    const got = new Set(this.take(await this.jup.call(`${JUP}search?query=${[...pick].join(",")}`)));
+    // tidak dijawab: jangan ditanya terus, dan jangan biarkan angka lamanya terbaca segar
+    for (const id of pick) if (!got.has(id)) { const c = this.coins.get(id); if (c) { c.up = now; c.chk++; c.m5 = { ...c.m5, tr: 0 }; } }
+  }
+  get = (id: string) => this.coins.get(id) ?? this.ref.get(id);
+  /** Koin yang hasil call-nya masih dicatat atau disebut dompet dan daftar trending. */
+  private kept(now: number) {
+    const s = new Set<string>();
+    for (const x of [...this.calls, ...this.control]) if (now - x.t < DAY) s.add(x.id);
+    for (const x of this.trend.slice(0, 60)) s.add(x.id);
+    for (const x of this.trades.values()) if (now - x.t < 3 * HOUR) s.add(x.mint);
+    return s;
+  }
+
+  /* ---------- trending ---------- */
+  private rank() {
+    if (this.trend.length && Object.keys(this.lists).length < 3) return; // daftar tersimpan lebih baik daripada satu daftar yang baru masuk
+    this.trend = rankTrend(this.lists, this.watch).slice(0, 100);
+    for (const x of this.trend) if (!this.get(x.id)) this.wanted.add(x.id);
+  }
+  private async stepTrend() {
+    const jobs = [
+      this.dex.call<any[]>(`${DEXS}token-boosts/top/v1`).then((a) => { this.lists.boost = a.filter((x) => x.chainId === "solana").map((x) => x.tokenAddress); }),
+      this.dex.call<any[]>(`${DEXS}token-profiles/latest/v1`).then((a) => { for (const x of a) if (x.chainId === "solana" && ADDR.test(x.tokenAddress) && !this.get(x.tokenAddress)) this.wanted.add(x.tokenAddress); }),
+      this.dex.call<any[]>(`${DEXS}metas/trending/v1`).then((a) => { this.metas = a.slice(0, 16).map((m) => ({ name: m.name, mc: m.marketCap, vol: m.volume, n: m.tokenCount, h1: m.marketCapChange?.h1 ?? 0, h24: m.marketCapChange?.h24 ?? 0 })); }),
+      this.gt.call<any>(`${GT}trending_pools?duration=1h&include=base_token`).then((j) => {
+        const id = (p: any) => String(p.relationships?.base_token?.data?.id ?? "").replace(/^solana_/, "");
+        for (const p of j.data ?? []) if (ADDR.test(id(p))) this.pools.set(id(p), p.attributes.address);
+        this.lists.gt = (j.data ?? []).map(id).filter((x: string) => ADDR.test(x));
+      }),
+    ];
+    await Promise.allSettled(jobs);
+    this.rank();
+  }
+  private async stepCg() {
+    const j = await this.cg.call<any>(`${CG}search/trending`);
+    const found: string[] = [];
+    for (const { item } of j.coins ?? []) {
+      if (!this.cgMap.has(item.id)) {
+        try {
+          const d = await this.cg.call<any>(`${CG}coins/${encodeURIComponent(item.id)}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false`);
+          const a = d.platforms?.solana || null;
+          this.cgMap.set(item.id, a);
+          if (a && d.watchlist_portfolio_users) this.watch.set(a, d.watchlist_portfolio_users);
+        } catch { continue; } // dicoba lagi putaran berikutnya
+      }
+      const a = this.cgMap.get(item.id);
+      if (a) found.push(a);
+    }
+    this.lists.cg = found;
+    this.rank();
+  }
+
+  /* ---------- KOL dan smart wallet ---------- */
+  private known() {
+    const m = new Map<string, { nm: string; k: Trade["k"] }>();
+    for (const s of this.smart) m.set(s.w, { nm: `${s.w.slice(0, 4)}…${s.w.slice(-4)}`, k: "smart" });
+    for (const k of this.o.kols) m.set(k.address, { nm: k.name, k: "kol" });
+    return m;
+  }
+  private node = <T,>(method: string, params: unknown[]) =>
+    this.rpc.call<any>(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }).then((j) => {
+      if (j.error) throw new Error(j.error.message ?? "node error");
+      return j.result as T;
+    });
+  private paths(): Path[] {
+    // KOL dibaca lewat alamat pendamping, karena alamat utamanya dibanjiri ribuan kiriman spam
+    const out: Path[] = this.kolPaths.slice();
+    for (const x of this.smart) if (!this.kolSet.has(x.w)) out.push({ a: x.w, w: x.w, nm: `${x.w.slice(0, 4)}…${x.w.slice(-4)}`, k: "smart" });
+    return out;
+  }
+  private async stepWallet() {
+    if (!this.solUsd) return void (await sleep(1_000));
+    const now = Date.now();
+    // dompet yang baru aktif dibaca paling sering, yang lama diam cukup sesekali
+    const gap = (p: Path) => { const q = now - (this.active.get(p.a) ?? 0); return (q < 2 * HOUR ? 1.5 : q < DAY ? 5 : 15) * MIN * (p.k === "kol" ? 1 : 2); };
+    const due = this.paths().map((p) => [p, this.lastRead.has(p.a) ? (now - this.lastRead.get(p.a)!) / gap(p) : p.k === "kol" ? 1e6 : 1e5] as const).filter((x) => x[1] >= 1).sort((x, y) => y[1] - x[1])[0];
+    if (this.pending.length && (this.flip = !this.flip || !due)) return this.readTx();
+    if (!due) return void (await sleep(1_000));
+    const p = due[0], until = this.lastSig.get(p.a);
+    this.lastRead.set(p.a, now);
+    const sigs = await this.node<any[]>("getSignaturesForAddress", [p.a, { limit: 20, ...(until ? { until } : {}) }]).catch((e) => { this.lastRead.set(p.a, now - gap(p) + 20_000); throw e; });
+    if (!sigs?.length) return;
+    this.lastSig.set(p.a, sigs[0].signature);
+    this.active.set(p.a, sigs[0].blockTime * 1000);
+    for (const x of sigs) if (!x.err && now - x.blockTime * 1000 < DAY && !this.trades.has(x.signature + p.w) && !this.pending.some((q) => q.sig === x.signature)) this.pending.push({ sig: x.signature, t: x.blockTime, p, n: 0 });
+    this.pending = this.pending.sort((x, y) => y.t - x.t).slice(0, 400);
+  }
+  private async readTx() {
+    const x = this.pending.shift()!;
+    try {
+      const tx = await this.node<any>("getTransaction", [x.sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
+      const r = tx && parseTrade(tx, x.p.w, this.solUsd);
+      if (r) this.addTrade({ id: x.sig, w: x.p.w, nm: x.p.nm, k: x.p.k, ...r });
+    } catch { if (x.n++ < 2) this.pending.push(x); } // node sedang sibuk: coba lagi nanti
+  }
+  private addTrade(t: Trade) {
+    this.trades.set(t.id + t.w, t);
+    if (!this.get(t.mint)) this.wanted.add(t.mint);
+  }
+  /** Transaksi terakhir koin yang sedang dinilai, untuk menangkap dompet dikenal yang belum terbaca dari alamatnya. */
+  private async stepGt() {
+    const now = Date.now();
+    const rows = this.rows(now).filter((x) => x.r.verdict !== "lewat").slice(0, 14).map((x) => x.c.id);
+    const mints = [...new Set([...rows, ...this.trend.slice(0, 14).map((x) => x.id)])].filter((id) => now - (this.lastGt.get(id) ?? 0) > 100_000);
+    const mint = mints.sort((a, b) => (this.lastGt.get(a) ?? 0) - (this.lastGt.get(b) ?? 0))[0];
+    if (!mint) return void (await sleep(2_000));
+    if (!this.pools.has(mint)) {
+      const need = [mint, ...mints.filter((m) => m !== mint && !this.pools.has(m))].slice(0, 30);
+      const a = await this.dex.call<any[]>(`${DEXS}tokens/v1/solana/${need.join(",")}`);
+      for (const p of a.sort((x, y) => (y.volume?.h1 ?? 0) - (x.volume?.h1 ?? 0))) if (!this.pools.has(p.baseToken?.address)) this.pools.set(p.baseToken.address, p.pairAddress);
+      if (!this.pools.has(mint)) this.lastGt.set(mint, now + 5 * MIN); // belum terdaftar, coba lagi nanti
+      return;
+    }
+    this.lastGt.set(mint, now);
+    const j = await this.gt.call<any>(`${GT}pools/${this.pools.get(mint)}/trades?trade_volume_in_usd_greater_than=20`);
+    for (const t of matchTrades(j.data, mint, this.known())) if (!this.trades.has(t.id + t.w)) this.addTrade(t);
+  }
+
+  /* ---------- nilai, call, terbitkan ---------- */
+  rows(now: number): Row[] {
+    const net = netWallets([...this.trades.values()], now - 6 * HOUR), out: Row[] = [];
+    for (const c of this.coins.values()) {
+      if (!alive(c, now) || now - c.up > 5 * MIN) continue;
+      const w = net.get(c.id) ?? { kol: 0, smart: 0 };
+      out.push({ c, r: analyze(c, now, w), ...w });
+    }
+    const v = { call: 2, pantau: 1, lewat: 0 };
+    return out.sort((a, b) => v[b.r.verdict] - v[a.r.verdict] || b.r.score - a.r.score);
+  }
+  private track(rows: Row[], now: number) {
+    const all = [...this.calls, ...this.control];
+    const had = new Set(all.map((x) => x.id));
+    for (const { c, r } of rows) {
+      if (r.verdict !== "call" || had.has(c.id) || now - c.up > 2 * MIN) continue;
+      had.add(c.id);
+      this.calls.unshift(newCall(c, now, this.o.by, r.score, r.text));
+      this.o.log?.(`CALL ${c.s} mc ${Math.round(c.mc)} skor ${r.score}`);
+      // pembanding: koin acak yang sama-sama hidup tapi tidak dipilih
+      const pool = rows.filter((x) => x.r.verdict !== "call" && !had.has(x.c.id));
+      const twin = pool[Math.floor(Math.random() * pool.length)]?.c;
+      if (twin) { had.add(twin.id); this.control.unshift(newCall(twin, now, this.o.by, 0, "")); }
+    }
+    for (const x of all) follow(x, this.get(x.id));
+    this.calls = this.calls.filter((x) => now - x.t < KEEP);
+    this.control = this.control.filter((x) => now - x.t < KEEP);
+  }
+  private prune(now: number) {
+    const kept = this.kept(now);
+    for (const c of this.coins.values()) {
+      if (now - c.t > DAY && kept.has(c.id)) this.ref.set(c.id, c);
+      if (now - c.t > DAY || every(c, now, kept.has(c.id)) === null) this.coins.delete(c.id);
+    }
+    const used = new Set([...this.trades.values()].map((t) => t.mint));
+    for (const c of this.ref.values()) if (!kept.has(c.id) && !used.has(c.id) && now - c.up > HOUR) this.ref.delete(c.id);
+    for (const [k, t] of this.trades) if (now - t.t > 2 * DAY) this.trades.delete(k);
+    this.born = this.born.filter((t) => now - t < 5 * MIN);
+    for (const k of Object.keys(this.hours)) if (now - Number(k) * HOUR > 2 * DAY) delete this.hours[k];
+  }
+  tick(now = Date.now()): Row[] {
+    this.prune(now);
+    const rows = this.rows(now);
+    this.track(rows, now);
+    return rows;
+  }
+  private publish() {
+    const now = Date.now(), rows = this.tick(now);
+    if (!this.o.onState) return;
+    const score = new Map(rows.map((x) => [x.c.id, x.r.score]));
+    const trades = [...this.trades.values()].sort((a, b) => b.t - a.t).slice(0, 400);
+    const coins: Record<string, Coin> = {};
+    for (const id of [...this.calls.map((x) => x.id), ...trades.map((x) => x.mint), ...this.trend.map((x) => x.id)]) { const c = this.get(id); if (c) coins[id] = c; }
+    const span = Math.min(5 * MIN, now - this.started) / MIN;
+    this.o.onState({
+      now, started: this.started, solUsd: this.solUsd,
+      src: Object.fromEntries([this.jup, this.pump, this.dex, this.gt, this.cg, this.rpc].map((s) => [s.name, s.state])),
+      funnel: {
+        seen: this.coins.size, busy: rows.length, safe: rows.filter((x) => !x.r.blocks.length).length,
+        call: rows.filter((x) => x.r.verdict === "call").length, perMin: span > 0.7 ? this.born.length / span : null,
+      },
+      day: this.day,
+      dots: [...this.coins.values()].filter((c) => c.mc > 2_000 && c.mc < 3 * REF && now - c.up < 20 * MIN).sort((a, b) => b.m5.tr - a.m5.tr).slice(0, 700).map((c) => [c.id, c.t, c.mc, c.m5.tr, score.get(c.id) ?? 0]),
+      rows: rows.slice(0, 150), calls: this.calls.slice(0, 200), control: this.control.slice(0, 200), trades, coins, trend: this.trend, metas: this.metas,
+      smart: this.smart.length, robotAt: this.robotAt,
+    });
+  }
+  save(): Saved {
+    const now = Date.now(), kept = this.kept(now);
+    const live = [...this.coins.values()].filter((c) => kept.has(c.id) || c.m5.tr >= 3 || now - c.t < 8 * MIN).sort((a, b) => b.m5.tr - a.m5.tr).slice(0, 700);
+    return {
+      v: 1, at: now, since: this.since, coins: live, ref: [...this.ref.values()].filter((c) => kept.has(c.id) || [...this.trades.values()].some((t) => t.mint === c.id)).slice(0, 400),
+      calls: this.calls.slice(0, 500), control: this.control.slice(0, 500), trades: [...this.trades.values()].sort((a, b) => b.t - a.t).slice(0, 1500),
+      smart: this.smart, trend: this.trend, metas: this.metas, hours: this.hours,
+    };
+  }
+}
