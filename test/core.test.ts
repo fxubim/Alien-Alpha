@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import kol from "../config/kol.json";
-import { follow, mergeCalls, newCall, stats } from "../lib/calls";
-import { every } from "../lib/engine";
+import { backfill, type Candle, follow, gapAt, mergeCalls, newCall, stats } from "../lib/calls";
+import { awake, Engine, every } from "../lib/engine";
 import { decode58, encode58, tradeAccounts } from "../lib/pda";
 import { alive, analyze, blocks, HOUR, MIN, toCoin } from "../lib/score";
 import { notable, rankTrend } from "../lib/trend";
@@ -31,7 +31,7 @@ describe("skor dan call", () => {
     const bad: any[] = [
       { mcap: 1_200_000 }, { firstPool: { createdAt: new Date(now - 25 * HOUR).toISOString() } }, { firstPool: { createdAt: new Date(now - MIN).toISOString() } },
       { audit: { ...raw().audit, mintAuthorityDisabled: undefined } }, { audit: { ...raw().audit, topHoldersPercentage: 60 } }, { audit: { ...raw().audit, topHoldersPercentage: undefined } },
-      { stats5m: s({ priceChange: -30 }) }, { liquidity: 1000 }, { launchpad: undefined },
+      { stats5m: s({ priceChange: -30 }) }, { liquidity: 1000 }, { launchpad: undefined }, { audit: { ...raw().audit, devMints: 2825 } },
     ];
     for (const b of bad) { expect(blocks(coin(b), now).length).toBeGreaterThan(0); expect(analyze(coin(b), now).verdict).toBe("lewat"); }
   });
@@ -79,6 +79,27 @@ describe("catatan hasil", () => {
     follow(x, { ...coin({ mcap: undefined, liquidity: 0.002 }), up: now + 62 * MIN, chk: 4 });
     expect(x).toMatchObject({ last: 0, low: 0 });
     expect(stats([x], now + 2 * HOUR)).toMatchObject({ n: 1, med: -100, half: 1 });
+  });
+  const T = now / 1000, bar = (min: number, mc: number): Candle => [T + min * 60, 0, mc * 9, 0, mc / 1e9, 1];
+  it("menit yang terlewat dilengkapi dari harga tutup, bukan sumbu", () => {
+    const x = newCall(coin(), now, "robot", 70, ""), later = now + 8 * HOUR;
+    expect(gapAt(x, now + 10 * MIN)).toBe(0);
+    expect(gapAt(x, later)).toBe(60);
+    expect(gapAt(x, now + 9 * HOUR)).toBe(360);
+    expect(backfill(x, [bar(-5, 60_000), bar(10, 90_000), bar(55, 30_000), bar(200, 45_000)], 1e9, 360)).toBe(true);
+    expect(x.m).toEqual({ 15: 90_000, 60: 30_000, 360: 45_000 });
+    expect(x).toMatchObject({ peak: 90_000, low: 30_000 });
+    expect(gapAt(x, now + 9 * HOUR)).toBe(0);
+  });
+  it("riwayat dari pool yang tidak cocok ditolak", () => {
+    const x = newCall(coin(), now, "robot", 70, "");
+    expect(backfill(x, [bar(-5, 600_000)], 1e9, 60)).toBe(false);
+    expect(backfill(x, [bar(90, 60_000)], 1e9, 60)).toBe(false);
+    expect(x.m).toEqual({});
+  });
+  it("catatan robot yang sudah dilengkapi sampai ke browser", () => {
+    const a = newCall(coin(), now, "robot", 70, ""), b = { ...a, m: { 60: 90_000 }, f: 60 };
+    expect(mergeCalls([a], [b])[0]).toMatchObject({ m: { 60: 90_000 }, f: 60 });
   });
   it("satu koin satu call saat robot dan browser digabung", () => {
     const a = newCall(coin(), now, "browser", 70, ""), b = { ...newCall(coin({ mcap: 40_000 }), now - 5 * MIN, "robot", 66, ""), peak: 90_000 };
@@ -133,4 +154,31 @@ describe("trending", () => {
     expect(r[r.length - 1].id).toBe("c");
   });
   it("menyaring stablecoin dan saham token", () => { expect(notable(coin({ symbol: "USDC" }))).toBe(false); expect(notable(coin({ tags: ["xstocks"] }))).toBe(false); expect(notable(coin())).toBe(true); });
+});
+
+describe("mesin", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (fn: (url: string) => [number, unknown]) => vi.stubGlobal("fetch", async (url: string) => { const [status, body] = fn(url); return new Response(JSON.stringify(body), { status }); });
+  it("pencarian menilai koin apa pun, termasuk yang sudah lewat 24 jam", async () => {
+    const seen: string[] = [];
+    answer((u) => { seen.push(u); return [200, [raw({ firstPool: { createdAt: new Date(Date.now() - 90 * HOUR).toISOString() } })]]; });
+    const [r] = await new Engine({ by: "browser", kols: [] }).find("uji & coba");
+    expect(seen[0]).toContain("search?query=uji%20%26%20coba");
+    expect(r.c.s).toBe("UJI");
+    expect(r.r.verdict).toBe("lewat");
+    expect(r.r.parts.length).toBeGreaterThan(5);
+  });
+  it("koin sepi disimpan, bukan dilupakan, dan ikut tersimpan robot", () => {
+    const e = new Engine({ by: "robot", kols: [] }), t = Date.now();
+    const quiet = { ...coin({ stats5m: s({ numTraders: 0 }), holderCount: 80, firstPool: { createdAt: new Date(t - 5 * HOUR).toISOString() } }), up: t };
+    e.coins.set(quiet.id, quiet);
+    e.tick(t);
+    expect(e.coins.size).toBe(0);
+    expect(e.save().nap).toEqual([[quiet.id, quiet.t]]);
+  });
+  it("koin sepi bangun hanya kalau ramai dan nilainya cukup", () => {
+    expect(awake({ txns: { m5: { buys: 9, sells: 5 } }, marketCap: 20_000 })).toBe(true);
+    expect(awake({ txns: { m5: { buys: 2, sells: 1 } }, marketCap: 20_000 })).toBe(false);
+    expect(awake({ txns: { m5: { buys: 90, sells: 5 } }, marketCap: 900 })).toBe(false);
+  });
 });

@@ -2,7 +2,8 @@
 import { useMemo, useState } from "react";
 import { age, int, short, usd } from "@/lib/format";
 import type { State, Trade } from "@/lib/types";
-import { Empty, Logo, Pct, Seg } from "./bits";
+import { Empty, Seg, Table } from "./bits";
+import { Flash, useFlip } from "./motion";
 
 type Who = "semua" | "kol" | "smart";
 type Span = "1" | "6" | "24";
@@ -18,20 +19,21 @@ export default function Wallets({ s, sel, pick }: { s: State; sel: string | null
       x.t = Math.max(x.t, t.t);
       m.set(t.mint, x);
     }
-    return [...m.values()].sort((a, b) => b.w.size - a.w.size || b.b + b.s - a.b - a.s).slice(0, 40);
+    return [...m.values()].sort((a, b) => b.w.size - a.w.size || b.b + b.s - a.b - a.s).slice(0, 80);
   }, [list]);
+  const tape = useFlip<HTMLUListElement>(list.slice(0, 60).map((t) => t.id + t.w).join());
   return <>
     <div className="bar">
       <Seg label="Dompet" value={who} set={setWho} items={[["semua", "Semua"], ["kol", "KOL"], ["smart", "Smart wallet"]]} />
       <Seg label="Rentang waktu" value={span} set={setSpan} items={[["1", "1 jam"], ["6", "6 jam"], ["24", "24 jam"]]} />
     </div>
     {!list.length ? <Empty>{s.now - s.started < 3e5 ? "Sedang membaca riwayat dompet dari jaringan Solana. Transaksi pertama biasanya muncul dalam beberapa menit." : "Tidak ada jual beli yang terlihat di rentang ini. Coba rentang yang lebih panjang."}</Empty> : <div className="two">
-      <section><h2>Koin yang mereka beli dan jual</h2><div className="scroll"><table>
-        <thead><tr><th>Koin</th><th>Dompet</th><th>Beli</th><th>Jual</th><th>Bersih</th><th>Market cap</th></tr></thead>
-        <tbody>{board.map((x) => { const c = s.coins[x.id], net = x.b - x.s; return <tr key={x.id} className={x.id === sel ? "on" : ""} onClick={() => pick(x.id)}>
-          <td><button className="coin"><Logo src={c?.ic} s={c?.s || "?"} /><span><b>{c?.s || short(x.id)}</b><small className="clip">{[...x.w.keys()].slice(0, 3).join(", ")}{x.w.size > 3 && ` +${x.w.size - 3}`}</small></span></button></td>
-          <td>{x.w.size}</td><td className="up">{x.b ? usd(x.b) : "–"}</td><td className="dn">{x.s ? usd(x.s) : "–"}</td><td className={net >= 0 ? "up" : "dn"}>{net >= 0 ? "+" : "−"}{usd(Math.abs(net))}</td><td>{c ? usd(c.mc) : "–"}</td></tr>; })}</tbody></table></div></section>
-      <section><h2>Transaksi terbaru</h2><ul className="tape">{list.slice(0, 60).map((t) => { const c = s.coins[t.mint]; return <li key={t.id + t.w}>
+      <section><h2>Koin yang mereka beli dan jual</h2><Table rows={board} sel={sel} pick={pick} step={25} face={(x) => { const c = s.coins[x.id]; return { id: x.id, s: c?.s || short(x.id), ic: c?.ic, sub: [...x.w.keys()].slice(0, 3).join(", ") + (x.w.size > 3 ? ` +${x.w.size - 3}` : "") }; }} cols={[
+        { t: "Dompet", v: (x) => x.w.size, r: (x) => x.w.size }, { t: "Beli", v: (x) => x.b, r: (x) => <span className="up">{x.b ? usd(x.b) : "–"}</span> }, { t: "Jual", v: (x) => x.s, r: (x) => <span className="dn">{x.s ? usd(x.s) : "–"}</span> },
+        { t: "Bersih", v: (x) => x.b - x.s, r: (x) => <span className={x.b >= x.s ? "up" : "dn"}>{x.b >= x.s ? "+" : "−"}{usd(Math.abs(x.b - x.s))}</span> },
+        { t: "Market cap", v: (x) => s.coins[x.id]?.mc ?? 0, r: (x) => (s.coins[x.id] ? <Flash v={s.coins[x.id].mc}>{usd(s.coins[x.id].mc)}</Flash> : "–") },
+      ]} /></section>
+      <section><h2>Transaksi terbaru</h2><ul className="tape" ref={tape}>{list.slice(0, 60).map((t) => { const c = s.coins[t.mint]; return <li key={t.id + t.w} data-id={t.id + t.w}>
         <span className={`side ${t.side}`}>{t.side === "b" ? "Beli" : "Jual"}</span>
         <button className="link" onClick={() => pick(t.mint)}>{c?.s || short(t.mint)}</button>
         <b>{usd(t.usd)}</b><span className="nm clip"><a href={`https://solscan.io/account/${t.w}`} target="_blank" rel="noreferrer">{t.nm}</a><small>{t.k === "kol" ? "KOL" : "Smart wallet"}</small></span>

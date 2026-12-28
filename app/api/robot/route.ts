@@ -14,7 +14,8 @@ export async function GET() {
       if (!r.ok) throw new Error(String(r.status));
       body = await r.text();
     } else body = await readFile(join(process.cwd(), "data", "state.json"), "utf8");
-    return new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, s-maxage=45, stale-while-revalidate=120" } });
+    const { nap: _, ...out } = JSON.parse(body); // daftar koin sepi hanya dipakai robot
+    return new Response(JSON.stringify(out), { headers: { "content-type": "application/json", "cache-control": "public, s-maxage=45, stale-while-revalidate=120" } });
   } catch {
     return Response.json({ error: "Catatan robot belum tersedia" }, { status: 503, headers: { "cache-control": "no-store" } });
   }

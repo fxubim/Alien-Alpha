@@ -70,6 +70,7 @@ export interface Call {
   m: Record<string, number>; // market cap pada menit ke-15, 60, 360, 1440
   rv: number; // versi aturan saat call dibuat
   hit: number | null; // kapan menyentuh $1M
+  f?: number; // sampai menit ke berapa riwayat harganya sudah dilengkapi
 }
 
 export type WalletKind = "kol" | "smart";
@@ -110,6 +111,11 @@ export interface Saved {
   trend: Trend[];
   metas: Meta[];
   hours: Record<string, [born: number, checked: number]>;
+  /** Koin yang sedang sepi, hanya untuk robot. Tidak dikirim ke pengunjung. */
+  nap?: [id: string, born: number][];
+  /** Daftar yang batas panggilannya ketat, dibaca robot saja lalu dipakai bersama. */
+  lists?: Record<string, string[]>;
+  watch?: [id: string, users: number][];
 }
 
 export interface Row { c: Coin; r: Report; kol: number; smart: number }
@@ -118,7 +124,7 @@ export interface State {
   started: number;
   solUsd: number;
   src: Record<string, SrcState>;
-  funnel: { seen: number; busy: number; safe: number; call: number; perMin: number | null };
+  funnel: { seen: number; read: number; busy: number; safe: number; call: number; perMin: number | null };
   day: { born: number; checked: number } | null;
   dots: [id: string, born: number, mc: number, traders: number, score: number][];
   rows: Row[];
@@ -131,3 +137,7 @@ export interface State {
   smart: number;
   robotAt: number | null;
 }
+
+/** Pesan halaman ke pemindai, dan jawabannya. rows null = pencarian gagal. */
+export type Ask = { do: "find"; n: string; q: string } | { do: "pin"; id: string };
+export interface Answer { found: string; rows: Row[] | null }

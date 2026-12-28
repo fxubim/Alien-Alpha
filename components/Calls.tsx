@@ -1,62 +1,70 @@
 "use client";
 import { useState } from "react";
-import { stats, type Stats } from "@/lib/calls";
+import { RULES, stats, type Stats } from "@/lib/calls";
 import { age, int, pct, times, usd } from "@/lib/format";
 import { CALL_HIGH, CALL_LOW, FOCUS, REF, rugged } from "@/lib/score";
-import type { State } from "@/lib/types";
-import { Empty, Logo, Pct, Score, Seg } from "./bits";
+import type { Call, Row, State } from "@/lib/types";
+import { type Col, Empty, Pct, Score, Seg, Table } from "./bits";
+import { Flash, Roll } from "./motion";
 import Radar from "./Radar";
 
-type View = "call" | "pantau" | "rapor";
+type View = "call" | "pantau" | "semua" | "rapor";
 type Size = "semua" | "kecil" | "besar";
+const wallets = (x: Row) => x.kol + x.smart;
+const base: Col<Row>[] = [
+  { t: "Market cap", v: (x) => x.c.mc, r: (x) => <Flash v={x.c.mc}>{usd(x.c.mc)}</Flash> }, { t: "Ke $1M", v: (x) => REF / x.c.mc, r: (x) => times(REF / x.c.mc) },
+  { t: "5 mnt", v: (x) => x.c.m5.pc, r: (x) => <Pct x={x.c.m5.pc} /> }, { t: "1 jam", v: (x) => x.c.h1.pc, r: (x) => <Pct x={x.c.h1.pc} /> },
+  { t: "Likuiditas", v: (x) => x.c.liq, r: (x) => usd(x.c.liq) }, { t: "Pemegang", v: (x) => x.c.h, r: (x) => int(x.c.h) }, { t: "Trader 5 mnt", v: (x) => x.c.m5.tr, r: (x) => int(x.c.m5.tr) },
+  { t: "KOL dan smart", v: wallets, r: (x) => (wallets(x) ? <span className={wallets(x) > 0 ? "up" : "dn"}>{wallets(x) > 0 ? `${wallets(x)} beli` : `${-wallets(x)} jual`}</span> : <span className="mut">–</span>) },
+];
+const score: Col<Row> = { t: "Skor", v: (x) => x.r.score, r: (x) => <Score x={x.r.score} v={x.r.verdict} /> };
+const why: Col<Row> = { t: "Hasil penilaian", c: "why", r: (x) => (x.r.verdict === "call" ? <span className="gold">Layak call</span> : x.r.verdict === "pantau" ? "Dipantau" : <span className="mut">{x.r.blocks[0] ?? "Skornya masih rendah"}</span>) };
+
 export default function Calls({ s, sel, pick }: { s: State; sel: string | null; pick: (id: string) => void }) {
   const [view, setView] = useState<View>("call"), [size, setSize] = useState<Size>("semua");
   const fit = (mc: number) => size === "semua" || (size === "kecil") === mc < FOCUS;
-  const calls = s.calls.filter((x) => s.now - x.t < 864e5 && fit(x.mc0));
-  const watch = s.rows.filter((r) => r.r.verdict === "pantau" && fit(r.c.mc));
-  const f = s.funnel, tr = (id: string) => ({ className: id === sel ? "on" : "", onClick: () => pick(id) });
+  const day = s.calls.filter((x) => s.now - x.t < 864e5), calls = day.filter((x) => fit(x.mc0));
+  const rows = s.rows.filter((r) => fit(r.c.mc)), watch = rows.filter((r) => r.r.verdict === "pantau");
+  const mc = (x: Call) => { const c = s.coins[x.id]; return c && (c.mc > 0 || rugged(c)) ? c.mc : x.last; }, gain = (x: Call) => (mc(x) / x.mc0 - 1) * 100, tr = (x: Call) => s.coins[x.id]?.m5.tr;
+  const cols: Col<Call>[] = [
+    { t: "Skor", v: (x) => x.sc, r: (x) => <Score x={x.sc} v="call" /> }, { t: "Saat call", v: (x) => x.mc0, r: (x) => usd(x.mc0) },
+    { t: "Sekarang", v: mc, r: (x) => <Flash v={mc(x)}>{mc(x) > 0 ? usd(mc(x)) : <span className="dn">Likuiditas ditarik</span>}</Flash> }, { t: "Hasil", v: gain, r: (x) => <Pct x={gain(x)} /> },
+    { t: "Puncak", v: (x) => x.peak / x.mc0, r: (x) => times(Math.max(x.peak, mc(x)) / x.mc0) }, { t: "Ke $1M", v: (x) => (mc(x) > 0 ? REF / mc(x) : 0), r: (x) => (mc(x) >= REF ? "Tembus" : mc(x) > 0 ? times(REF / mc(x)) : "–") },
+    { t: "Trader 5 mnt", v: (x) => tr(x) ?? -1, r: (x) => (tr(x) === undefined ? "–" : int(tr(x)!)) }, { t: "Call", v: (x) => x.t, r: (x) => <span className="mut">{age(s.now - x.t)} lalu</span> },
+  ];
+  const face = (x: Row) => ({ id: x.c.id, s: x.c.s, ic: x.c.ic, sub: age(s.now - x.c.t) });
+  const f = s.funnel, steps = [["koin dipantau", f.seen, f.perMin !== null ? `${int(f.perMin)} lahir per menit` : ""], ["sedang ramai", f.busy, "minimal 4 trader dalam 5 menit"], ["lolos syarat aman", f.safe, "13 syarat wajib"], ["layak call sekarang", f.call, `skor ${CALL_LOW} ke atas`]] as const;
   return <>
     <section className="map">
-      <ol className="funnel">
-        <li><b>{int(f.seen)}</b> koin dipantau{f.perMin !== null && <span className="mut">, {int(f.perMin)} lahir per menit</span>}</li>
-        <li><b>{int(f.busy)}</b> sedang ramai</li>
-        <li><b>{int(f.safe)}</b> lolos syarat aman</li>
-        <li className="gold"><b>{int(f.call)}</b> layak call sekarang</li>
-      </ol>
+      <ol className="funnel">{steps.map(([t, n, sub], i) => <li key={t} className={i === 3 ? "last" : ""}><b><Roll x={n} f={int} /></b><span>{t}</span><small>{sub}</small></li>)}</ol>
       <Radar s={s} sel={sel} pick={pick} />
       <p className="key"><span className="k gold">Call, garisnya dari harga saat call</span><span className="k blue">Dipantau</span><span className="k">Koin lain</span><span className="k band">Fokus di bawah $100K</span></p>
     </section>
     <div className="bar">
-      <Seg label="Tampilan" value={view} set={setView} items={[["call", `Call 24 jam (${s.calls.filter((x) => s.now - x.t < 864e5).length})`], ["pantau", `Dipantau (${watch.length})`], ["rapor", "Rapor"]]} />
+      <Seg label="Tampilan" value={view} set={setView} items={[["call", `Call 24 jam (${day.length})`], ["pantau", `Dipantau (${watch.length})`], ["semua", `Semua dinilai (${rows.length})`], ["rapor", "Rapor"]]} />
       {view !== "rapor" && <Seg label="Market cap" value={size} set={setSize} items={[["semua", "Semua"], ["kecil", "Di bawah $100K"], ["besar", "Di atas $100K"]]} />}
     </div>
-    {view === "call" && (calls.length ? <div className="scroll"><table>
-      <thead><tr><th>Koin</th><th>Skor</th><th>Saat call</th><th>Sekarang</th><th>Hasil</th><th>Puncak</th><th>Ke $1M</th><th>Trader 5 mnt</th><th>Call</th></tr></thead>
-      <tbody>{calls.map((x) => { const c = s.coins[x.id], mc = c ? (c.mc > 0 || rugged(c) ? c.mc : x.last) : x.last; return <tr key={x.id} {...tr(x.id)}>
-        <td><button className="coin"><Logo src={x.ic} s={x.s} /><span><b>{x.s}</b><small>{age(s.now - x.born)}</small></span></button></td>
-        <td><Score x={x.sc} v="call" /></td><td>{usd(x.mc0)}</td><td>{mc > 0 ? usd(mc) : <span className="dn">Likuiditas ditarik</span>}</td><td><Pct x={(mc / x.mc0 - 1) * 100} /></td>
-        <td>{times(x.peak / x.mc0)}</td><td>{mc >= REF ? "Tembus" : mc > 0 ? times(REF / mc) : "–"}</td><td>{c ? int(c.m5.tr) : "–"}</td><td className="mut">{age(s.now - x.t)} lalu</td></tr>; })}</tbody></table></div>
+    {view === "call" && (calls.length ? <Table rows={calls} cols={cols} face={(x) => ({ id: x.id, s: x.s, ic: x.ic, sub: age(s.now - x.born) })} sel={sel} pick={pick} />
       : <Empty>Belum ada call di ukuran ini. Agent hanya memanggil koin dengan skor {CALL_LOW} ke atas, atau {CALL_HIGH} ke atas kalau market cap-nya sudah lewat $100K.</Empty>)}
-    {view === "pantau" && (watch.length ? <div className="scroll"><table>
-      <thead><tr><th>Koin</th><th>Skor</th><th>Market cap</th><th>Ke $1M</th><th>5 mnt</th><th>1 jam</th><th>Likuiditas</th><th>Pemegang</th><th>Trader 5 mnt</th><th>KOL dan smart</th></tr></thead>
-      <tbody>{watch.map(({ c, r, kol, smart }) => <tr key={c.id} {...tr(c.id)}>
-        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s || "Tanpa nama"}</b><small>{age(s.now - c.t)}</small></span></button></td>
-        <td><Score x={r.score} v="pantau" /></td><td>{usd(c.mc)}</td><td>{times(REF / c.mc)}</td><td><Pct x={c.m5.pc} /></td><td><Pct x={c.h1.pc} /></td>
-        <td>{usd(c.liq)}</td><td>{int(c.h)}</td><td>{int(c.m5.tr)}</td><td>{kol + smart ? <span className={kol + smart > 0 ? "up" : "dn"}>{kol + smart > 0 ? `${kol + smart} beli` : `${-kol - smart} jual`}</span> : <span className="mut">–</span>}</td></tr>)}</tbody></table></div>
-      : <Empty>Belum ada koin dengan skor 50 ke atas yang lolos syarat aman.</Empty>)}
-    {view === "rapor" && <Rapor a={stats(s.calls, s.now)} b={stats(s.control, s.now)} />}
+    {view === "pantau" && (watch.length ? <Table rows={watch} cols={[score, ...base]} face={face} sel={sel} pick={pick} /> : <Empty>Belum ada koin dengan skor 50 ke atas yang lolos syarat aman.</Empty>)}
+    {view === "semua" && (rows.length ? <Table key="semua" rows={rows} cols={[score, why, ...base.filter((c) => c.t !== "Ke $1M")]} face={face} sel={sel} pick={pick} /> : <Empty>Belum ada koin ramai di ukuran ini. Daftar terisi sendiri begitu ada yang mulai diperdagangkan.</Empty>)}
+    {view === "rapor" && <Rapor s={s} />}
   </>;
 }
-function Rapor({ a, b }: { a: Stats; b: Stats }) {
+function Rapor({ s }: { s: State }) {
+  const [all, setAll] = useState<"kini" | "semua">("semua");
+  const ok = (x: Call) => all === "semua" || x.rv === RULES, a = stats(s.calls.filter(ok), s.now), b = stats(s.control.filter(ok), s.now);
   const p = (x: number, n: number) => (n ? `${Math.round((x / n) * 100)}%` : "–"), m = (x: number | null) => (x === null ? "–" : pct(x));
-  const rows: [string, string, string][] = [
-    ["Koin yang sudah lewat 1 jam", int(a.n), int(b.n)], ["Hasil tengah setelah 1 jam", m(a.med), m(b.med)],
-    ["Pernah naik 2×", p(a.twice, a.n), p(b.twice, b.n)], ["Pernah turun separuh", p(a.half, a.n), p(b.half, b.n)], ["Menyentuh $1M", p(a.hit, a.n), p(b.hit, b.n)],
-  ];
+  const bars: [string, (q: Stats) => number][] = [["Pernah naik 2×", (q) => q.twice], ["Pernah turun separuh", (q) => q.half], ["Menyentuh $1M", (q) => q.hit]];
   return <div className="rapor">
+    <Seg label="Aturan skor" value={all} set={setAll} items={[["semua", "Semua catatan"], ["kini", "Aturan skor terbaru saja"]]} />
     <p>Setiap call ditemani satu koin acak yang sama-sama ramai tapi tidak dipilih. Kalau call tidak lebih baik dari koin acak, skornya belum berguna.</p>
-    <div className="scroll"><table><thead><tr><th>Ukuran</th><th>Call agent</th><th>Koin acak</th></tr></thead><tbody>{rows.map(([l, x, y]) => <tr key={l}><td>{l}</td><td><b>{x}</b></td><td>{y}</td></tr>)}</tbody></table></div>
+    <div className="scroll"><table><thead><tr><th>Ukuran</th><th>Call agent</th><th>Koin acak</th></tr></thead><tbody>
+      <tr><td>Koin yang sudah lewat 1 jam</td><td><b>{int(a.n)}</b></td><td>{int(b.n)}</td></tr>
+      <tr><td>Hasil tengah setelah 1 jam</td><td><b>{m(a.med)}</b></td><td>{m(b.med)}</td></tr>
+      {bars.map(([l, v]) => <tr key={l}><td>{l}</td>{[a, b].map((q, i) => <td key={i}><span className={i ? "ratio" : "ratio us"} style={{ "--s": q.n ? v(q) / q.n : 0 } as React.CSSProperties}>{p(v(q), q.n)}</span></td>)}</tr>)}
+    </tbody></table></div>
     {a.n < 30 && <p className="mut">Baru {a.n} call yang bisa dinilai. Tunggu minimal 30 sebelum percaya angkanya.</p>}
-    <p className="mut">Dihitung dari catatan 7 hari terakhir, belum dikurangi biaya dan selisih harga saat jual beli.</p>
+    <p className="mut">Dihitung dari catatan 7 hari terakhir, belum dikurangi biaya dan selisih harga saat jual beli. Menit yang terlewat robot dilengkapi dari riwayat harga GeckoTerminal.</p>
   </div>;
 }

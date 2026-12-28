@@ -3,7 +3,8 @@ import { useState } from "react";
 import { age, int, usd } from "@/lib/format";
 import { LISTS } from "@/lib/trend";
 import type { State } from "@/lib/types";
-import { Empty, Logo, Pct, Score, Seg } from "./bits";
+import { Empty, Pct, Score, Seg, Table } from "./bits";
+import { Flash } from "./motion";
 
 type F = "semua" | "baru" | "kecil";
 export default function Trending({ s, sel, pick }: { s: State; sel: string | null; pick: (id: string) => void }) {
@@ -12,14 +13,14 @@ export default function Trending({ s, sel, pick }: { s: State; sel: string | nul
   return <>
     {s.metas.length > 0 && <section className="metas"><h2>Narasi yang sedang bergerak, semua jaringan</h2><ul>{s.metas.slice(0, 10).map((m) => <li key={m.name}><b>{m.name}</b><Pct x={m.h1} /><small>{int(m.n)} koin, volume {usd(m.vol)}</small></li>)}</ul></section>}
     <div className="bar"><Seg label="Saring" value={f} set={setF} items={[["semua", "Semua koin Solana"], ["baru", "Di bawah 24 jam"], ["kecil", "Di bawah $1M"]]} /></div>
-    {list.length ? <div className="scroll"><table>
-      <thead><tr><th>Koin</th><th>Ramai</th><th>Muncul di</th><th>Market cap</th><th>1 jam</th><th>24 jam</th><th>Volume 24 jam</th><th>Trader 1 jam</th><th>Dipantau</th></tr></thead>
-      <tbody>{list.slice(0, 60).map((x) => { const c = s.coins[x.id]; return <tr key={x.id} className={x.id === sel ? "on" : ""} onClick={() => pick(x.id)}>
-        <td><button className="coin"><Logo src={c.ic} s={c.s} /><span><b>{c.s || "Tanpa nama"}</b><small>{age(s.now - c.t)}</small></span></button></td>
-        <td><Score x={x.score} /></td>
-        <td className="lists">{x.src.map((q) => <span key={q.k}>{LISTS[q.k].label} <b>#{q.rank}</b></span>)}</td>
-        <td>{usd(c.mc)}</td><td><Pct x={c.h1.pc} /></td><td><Pct x={c.pc24} /></td><td>{usd(c.v24)}</td><td>{int(c.h1.tr)}</td>
-        <td>{x.watch ? int(x.watch) : <span className="mut">–</span>}</td></tr>; })}</tbody></table></div>
+    {list.length ? <Table rows={list} sel={sel} pick={pick} face={(x) => { const c = s.coins[x.id]; return { id: x.id, s: c.s, ic: c.ic, sub: age(s.now - c.t) }; }} cols={[
+      { t: "Ramai", v: (x) => x.score, r: (x) => <Score x={x.score} /> },
+      { t: "Muncul di", c: "lists", r: (x) => x.src.map((q) => <span key={q.k}>{LISTS[q.k].label} <b>#{q.rank}</b></span>) },
+      { t: "Market cap", v: (x) => s.coins[x.id].mc, r: (x) => <Flash v={s.coins[x.id].mc}>{usd(s.coins[x.id].mc)}</Flash> },
+      { t: "1 jam", v: (x) => s.coins[x.id].h1.pc, r: (x) => <Pct x={s.coins[x.id].h1.pc} /> }, { t: "24 jam", v: (x) => s.coins[x.id].pc24, r: (x) => <Pct x={s.coins[x.id].pc24} /> },
+      { t: "Volume 24 jam", v: (x) => s.coins[x.id].v24, r: (x) => usd(s.coins[x.id].v24) }, { t: "Trader 1 jam", v: (x) => s.coins[x.id].h1.tr, r: (x) => int(s.coins[x.id].h1.tr) },
+      { t: "Dipantau", v: (x) => x.watch ?? 0, r: (x) => (x.watch ? int(x.watch) : <span className="mut">–</span>) },
+    ]} />
       : <Empty>{s.trend.length ? "Tidak ada koin trending yang cocok dengan saringan ini." : "Sedang mengambil daftar trending."}</Empty>}
     <details className="note"><summary>Cara menghitung angka Ramai</summary>
       <p>Gabungan peringkat di lima daftar: paling aktif di Jupiter 5 menit dan 1 jam, trending GeckoTerminal, paling dicari di CoinGecko, dan boost DexScreener. Koin yang muncul di banyak daftar naik ke atas.</p>

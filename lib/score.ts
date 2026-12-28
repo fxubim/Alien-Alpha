@@ -5,6 +5,10 @@ export const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const FOCUS = 100_000, REF = 1_000_000, FLOOR = 8_000;
 /** Skor minimum untuk call. Koin di atas $100K harus lebih kuat. */
 export const CALL_LOW = 65, CALL_HIGH = 75, WATCH = 50;
+/** Pembuat dengan koin sebanyak ini adalah pabrik koin, bukan proyek. */
+export const MAX_DEV = 500;
+/** Trader minimum dalam 5 menit: untuk dinilai, dan untuk boleh jadi call. */
+export const BUSY = 4, ACTIVE = 8;
 
 const EMPTY: Win = { pc: 0, hc: 0, bv: 0, sv: 0, nb: 0, ns: 0, tr: 0, ob: 0, net: 0 };
 const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
@@ -40,7 +44,7 @@ const pct = (x: number, d = 0) => `${x > 0 ? "+" : ""}${x.toFixed(d)}%`.replace(
 export const rugged = (c: Coin) => c.chk > 0 && c.liq < 100 && c.mc <= 0;
 
 /** Koin yang cukup hidup untuk dinilai. Dipakai juga untuk memilih koin pembanding acak. */
-export const alive = (c: Coin, now: number) => now - c.t <= DAY && c.mc >= FLOOR && c.mc < REF && c.m5.tr >= 8;
+export const alive = (c: Coin, now: number) => now - c.t <= DAY && c.mc >= FLOOR && c.mc < REF && c.m5.tr >= BUSY;
 
 /** Syarat wajib. Satu saja gagal, koin tidak bisa jadi call. */
 export function blocks(c: Coin, now: number): string[] {
@@ -56,7 +60,8 @@ export function blocks(c: Coin, now: number): string[] {
   if (c.liq < 4_000) b.push("Likuiditas terlalu tipis untuk keluar");
   if (c.top === null) b.push("Data pemegang terbesar belum ada");
   else if (c.top > 45) b.push(`Pemegang terbesar menguasai ${c.top.toFixed(0)}%`);
-  if (c.m5.tr < 8) b.push("Kurang dari 8 trader dalam 5 menit");
+  if ((c.devMints ?? 0) >= MAX_DEV) b.push(`Pembuatnya sudah merilis ${c.devMints!.toLocaleString("id-ID")} koin`);
+  if (c.m5.tr < ACTIVE) b.push(`Kurang dari ${ACTIVE} trader dalam 5 menit`);
   if (c.h < 50) b.push("Pemegangnya belum sampai 50");
   if (c.m5.pc <= -25) b.push(`Harga jatuh ${pct(c.m5.pc)} dalam 5 menit`);
   else if (c.h1.pc <= -50) b.push(`Harga jatuh ${pct(c.h1.pc)} dalam 1 jam`);
@@ -80,7 +85,7 @@ export function analyze(c: Coin, now: number, wallets = { kol: 0, smart: 0 }): R
 
   const risks: string[] = [];
   if (c.top !== null && c.top > 28 && c.top <= 45) risks.push(`Pemegang terbesar menguasai ${c.top.toFixed(0)}%`);
-  if ((c.devMints ?? 0) > 5) risks.push(`Pembuatnya sudah merilis ${c.devMints} koin`);
+  if ((c.devMints ?? 0) > 5 && c.devMints! < MAX_DEV) risks.push(`Pembuatnya sudah merilis ${c.devMints} koin`);
   if (c.m5.tr > 0 && (c.m5.nb + c.m5.ns) / c.m5.tr > 6) risks.push("Banyak transaksi dari sedikit dompet, bisa jadi bot");
   if (c.m5.pc > 80) risks.push(`Sudah naik ${pct(c.m5.pc)} dalam 5 menit, rawan koreksi`);
   if (c.org < 5) risks.push("Hampir tidak ada pembeli organik");

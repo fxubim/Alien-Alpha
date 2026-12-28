@@ -26,7 +26,7 @@ async function smart() {
 function save() {
   writeFileSync("data/state.tmp", JSON.stringify(e.save()));
   renameSync("data/state.tmp", "data/state.json"); // pembaca tidak pernah melihat berkas setengah jadi
-  log(`simpan: ${e.coins.size} koin, ${e.calls.length} call, ${e.trades.size} transaksi dompet, ${e.trend.length} trending`);
+  log(`simpan: ${e.coins.size} koin, ${e.save().nap?.length ?? 0} sepi, ${e.calls.length} call, ${e.trades.size} transaksi dompet, ${e.trend.length} trending`);
 }
 
 e.start();

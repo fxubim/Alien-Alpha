@@ -6,6 +6,8 @@ Screener koin Solana yang baru rilis. Terpisah dari Alien Scope, Alien Call, dan
 2. **KOL dan smart wallet**: koin yang mereka beli dan jual.
 3. **Trending**: koin yang ramai diperdagangkan, dicari, dan dipantau.
 
+Kotak pencarian (tombol `/`) menilai koin Solana apa pun menurut nama, simbol, atau alamat. Tautan `#call/<alamat>` langsung membuka analisanya. Menu Tampilan berisi empat varian warna dan sakelar gerak.
+
 ## Membuka di komputer
 
 ```
@@ -23,7 +25,11 @@ Uji: `npm test` dan `npm run typecheck`.
 - `lib/score.ts` berisi syarat wajib, skor, dan kalimat analisa. Ini aturan hitung, bukan model AI, dan bobotnya belum teruji.
 - `lib/calls.ts` mencatat hasil setiap call dan satu koin acak sebagai pembanding.
 - `lib/pda.ts` menghitung alamat pendamping KOL. Alamat utama mereka dibanjiri kiriman spam, alamat pendamping hanya disentuh saat mereka berdagang.
-- Robot menulis `state.json` ke cabang `data`. Web membacanya lewat `/api/robot`.
+- Robot menulis `state.json` ke cabang `data` tiap 5 menit. Web membacanya lewat `/api/robot`.
+- Satu putaran robot berjalan 5,5 jam. Jadwal GitHub sering terlewat, jadi jadwal yang datang saat robot masih jalan mengantre dan langsung menyambung.
+- Koin yang sepi tidak dilupakan: DexScreener menjaganya 30 koin sekali panggil, dan yang ramai lagi dinilai ulang.
+- Hasil call yang terlewat saat robot mati dilengkapi dari riwayat harga GeckoTerminal (`backfill` di `lib/calls.ts`).
+- Selama catatan robot masih baru, browser tidak memanggil GeckoTerminal dan CoinGecko, karena batas keduanya ketat.
 
 ## Sumber data, semua gratis tanpa kunci
 
@@ -34,5 +40,5 @@ Syarat daftar KOL (`config/kol.json`): nama dan alamat sama persis di minimal du
 ## Batasan
 
 - Jupiter memberi sekitar satu panggilan tiap 2 detik. Koin baru dibaca berkala, jadi angka bisa telat 1 sampai 2 menit.
-- Jadwal GitHub Actions bisa telat, jadi catatan robot punya celah beberapa menit.
+- Kalau semua jadwal GitHub terlewat selama satu putaran, tetap ada celah sampai jadwal berikutnya datang.
 - Kelahiran koin di luar pump.fun hanya terlihat lewat daftar terbaru Jupiter.

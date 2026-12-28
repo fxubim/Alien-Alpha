@@ -1,11 +1,12 @@
-import { follow, KEEP, mergeCalls, newCall, RULES } from "./calls";
-import { alive, analyze, DAY, FLOOR, HOUR, MIN, REF, toCoin } from "./score";
+import { backfill, type Candle, follow, gapAt, KEEP, mergeCalls, newCall } from "./calls";
+import { ACTIVE, alive, analyze, DAY, FLOOR, HOUR, MIN, REF, rugged, toCoin } from "./score";
 import { tradeAccounts } from "./pda";
 import { notable, rankTrend } from "./trend";
 import type { Call, Coin, Meta, Row, Saved, Smart, SrcState, State, Trade, Trend } from "./types";
 import { matchTrades, netWallets, parseTrade } from "./wallets";
 
-const JUP = "https://lite-api.jup.ag/tokens/v2/";
+// Alamat pertama akan dipensiunkan Jupiter tanpa tanggal pasti, jadi alamat barunya disiapkan sebagai cadangan
+const JUPS = ["https://lite-api.jup.ag/tokens/v2/", "https://api.jup.ag/tokens/v2/"];
 const DEXS = "https://api.dexscreener.com/";
 const GT = "https://api.geckoterminal.com/api/v2/networks/solana/";
 const CG = "https://api.coingecko.com/api/v3/";
@@ -24,7 +25,7 @@ class Source {
   state: SrcState = { ok: 0, err: null };
   private gate: Promise<unknown> = Promise.resolve();
   private wait = 0;
-  constructor(public name: string, private gap: number) {}
+  constructor(public name: string, private gap: number, private back = 5_000) {}
   call<T>(url: string, init?: RequestInit): Promise<T> {
     const run = this.gate.then(async () => {
       try {
@@ -36,7 +37,7 @@ class Source {
         this.wait = 0;
         return j;
       } catch (e) {
-        this.wait = Math.min(60_000, this.wait ? this.wait * 2 : 5_000);
+        this.wait = Math.min(60_000, this.wait ? this.wait * 2 : this.back);
         this.state = { ...this.state, err: (e as Error).name === "TimeoutError" ? "tidak menjawab" : (e as Error).message };
         throw e;
       }
@@ -57,6 +58,9 @@ export function every(c: Coin, now: number, kept: boolean): number | null {
   return age > 3 * HOUR || c.mc < FLOOR ? null : 20 * MIN;
 }
 
+/** Pasangan DexScreener yang cukup ramai untuk membangunkan koin sepi. */
+export const awake = (p: any) => (p?.txns?.m5?.buys ?? 0) + (p?.txns?.m5?.sells ?? 0) >= 12 && (p.marketCap ?? p.fdv ?? 0) >= FLOOR;
+
 export class Engine {
   coins = new Map<string, Coin>(); // koin di bawah 24 jam
   ref = new Map<string, Coin>(); // koin lain yang disebut dompet atau daftar trending
@@ -72,6 +76,10 @@ export class Engine {
   day: State["day"] = null;
   solUsd = 0;
 
+  private nap = new Map<string, { t: number; up: number }>(); // koin sepi di bawah 24 jam, dijaga lewat DexScreener
+  private pins: string[] = []; // koin yang sedang dibuka pengunjung
+  private jupHost = 0;
+  private jupBad = 0;
   private started = Date.now();
   private born: number[] = [];
   private wanted = new Set<string>();
@@ -90,7 +98,7 @@ export class Engine {
   private lastGt = new Map<string, number>();
   private stopped = false;
   private ws?: WebSocket;
-  private jup = new Source("Jupiter", 2_150);
+  private jup = new Source("Jupiter", 2_900, 1_500); // diukur 28 Des 2026: 2,15 detik terlalu rapat, 12 jawaban per menit. Sekitar 3 detik memberi 16
   private dex = new Source("DexScreener", 1_100);
   private gt = new Source("GeckoTerminal", 10_000);
   private cg = new Source("CoinGecko", 9_000);
@@ -107,8 +115,11 @@ export class Engine {
     const now = Date.now();
     for (const c of s.coins ?? []) if (now - c.t < DAY && (this.coins.get(c.id)?.up ?? 0) < c.up) this.coins.set(c.id, c);
     for (const c of s.ref ?? []) if (!this.coins.has(c.id) && (this.ref.get(c.id)?.up ?? 0) < c.up) this.ref.set(c.id, c);
-    this.calls = mergeCalls(this.calls, s.calls ?? []).filter((x) => x.rv === RULES && now - x.t < KEEP);
-    this.control = mergeCalls(this.control, s.control ?? []).filter((x) => x.rv === RULES && now - x.t < KEEP);
+    this.calls = mergeCalls(this.calls, s.calls ?? []).filter((x) => now - x.t < KEEP);
+    this.control = mergeCalls(this.control, s.control ?? []).filter((x) => now - x.t < KEEP);
+    for (const [id, t] of s.nap ?? []) if (now - t < DAY && !this.coins.has(id)) this.nap.set(id, { t, up: 0 });
+    for (const [id, n] of s.watch ?? []) this.watch.set(id, n);
+    for (const [k, v] of Object.entries(s.lists ?? {})) if (robot || !this.lists[k]) this.lists[k] = v;
     for (const t of s.trades ?? []) if (now - t.t < 2 * DAY) this.trades.set(t.id + t.w, t);
     if (s.smart?.length) this.smart = s.smart;
     if (s.trend?.length && (!this.trend.length || (robot && Object.keys(this.lists).length < 4))) this.trend = s.trend;
@@ -127,6 +138,8 @@ export class Engine {
     this.loop(() => this.stepCg(), 5 * MIN);
     this.loop(() => this.stepWallet(), 200);
     this.loop(() => this.stepGt(), 200);
+    this.loop(() => this.stepNap(), 200);
+    if (this.o.by === "robot") this.loop(() => this.stepFill(), 5_000);
     this.loop(async () => this.publish(), 2_000);
   }
   stop() {
@@ -139,6 +152,9 @@ export class Engine {
       await sleep(gap);
     }
   }
+
+  /** Robot baru saja mencatat, jadi browser tidak perlu memanggil sumber yang batasnya ketat. */
+  private covered = () => this.o.by === "browser" && this.robotAt !== null && Date.now() - this.robotAt < 25 * MIN;
 
   /* ---------- kelahiran koin, langsung ---------- */
   private listen(retry = 2_000) {
@@ -180,6 +196,16 @@ export class Engine {
   }
 
   /* ---------- Jupiter: angka tiap koin ---------- */
+  private async tokens(path: string): Promise<unknown> {
+    try {
+      const j = await this.jup.call(JUPS[this.jupHost] + path);
+      this.jupBad = 0;
+      return j;
+    } catch (e) {
+      if (!/dibatasi/.test((e as Error).message) && ++this.jupBad >= 4) { this.jupBad = 0; this.jupHost = (this.jupHost + 1) % JUPS.length; }
+      throw e;
+    }
+  }
   private take(raw: unknown, now = Date.now()): string[] {
     const ids: string[] = [];
     for (const t of Array.isArray(raw) ? raw : []) {
@@ -192,20 +218,21 @@ export class Engine {
       if (!old && now - c.t < 3 * MIN) this.countBirth(now);
       if (!old?.chk) this.hour(now)[1]++;
       this.coins.set(c.id, c);
+      this.nap.delete(c.id);
     }
     return ids;
   }
   private turn = 0;
   private readonly tops: [string, number, string?][] = [
     ["toptrending/5m", 70_000, "jup5"], ["toptrending/1h", 100_000, "jup1"], ["toptraded/5m", 90_000], ["toptraded/1h", 3 * MIN],
-    ["toporganicscore/5m", 2 * MIN], ["toporganicscore/1h", 4 * MIN], ["toptraded/24h", 10 * MIN],
+    ["toporganicscore/5m", 2 * MIN], ["toporganicscore/1h", 4 * MIN], ["toptraded/6h", 8 * MIN], ["toporganicscore/6h", 9 * MIN], ["toptrending/6h", 9 * MIN], ["toptraded/24h", 12 * MIN],
   ];
   private async stepJup() {
     const now = Date.now(), last = (k: string) => this.asked.get(k) ?? 0;
-    if (!this.solUsd) { this.take(await this.jup.call(`${JUP}search?query=${SOL}`)); return; }
-    if (now - last("recent") > 12_000) {
+    if (!this.solUsd) { this.take(await this.tokens(`search?query=${SOL}`)); return; }
+    if (now - last("recent") > 25_000) { // kelahiran pump.fun sudah datang langsung, daftar ini untuk launchpad lain
       this.asked.set("recent", now);
-      this.take(await this.jup.call(`${JUP}recent`));
+      this.take(await this.tokens("recent"));
       return;
     }
     // selang-seling antara daftar teratas dan pembacaan ulang supaya koin yang sudah dipantau tidak kelaparan
@@ -214,7 +241,7 @@ export class Engine {
       if (due) {
         const [path, , list] = due[0];
         this.asked.set(path, now);
-        const ids = this.take(await this.jup.call(`${JUP}${path}?limit=100`));
+        const ids = this.take(await this.tokens(`${path}?limit=100`));
         if (list) { this.lists[list] = ids.filter((id) => { const c = this.get(id); return c && notable(c); }); this.rank(); }
         return;
       }
@@ -225,22 +252,45 @@ export class Engine {
       const e = every(c, now, kept.has(c.id));
       if (e !== null && !pick.has(c.id) && !(c.chk === 0 && now - c.t < 75_000)) due.push([c.id, (now - c.up) / e]);
     }
-    for (const id of kept) { const c = this.ref.get(id); if (c && !pick.has(id)) due.push([id, (now - c.up) / (3 * MIN)]); }
+    for (const id of kept) { const c = this.ref.get(id); if (c && !pick.has(id)) due.push([id, (now - c.up) / (this.pins.includes(id) ? 30_000 : 3 * MIN)]); }
     for (const [id, d] of due.sort((a, b) => b[1] - a[1])) { if (d < 1 || pick.size >= 100) break; pick.add(id); }
     if (!pick.size) return void (await sleep(500));
-    for (const id of pick) this.wanted.delete(id);
-    const got = new Set(this.take(await this.jup.call(`${JUP}search?query=${[...pick].join(",")}`)));
+    const got = new Set(this.take(await this.tokens(`search?query=${[...pick].join(",")}`)));
+    for (const id of pick) this.wanted.delete(id); // baru dicoret setelah dijawab, supaya panggilan yang gagal tidak menghilangkan koin
     // tidak dijawab: jangan ditanya terus, dan jangan biarkan angka lamanya terbaca segar
     for (const id of pick) if (!got.has(id)) { const c = this.coins.get(id); if (c) { c.up = now; c.chk++; c.m5 = { ...c.m5, tr: 0 }; } }
   }
   get = (id: string) => this.coins.get(id) ?? this.ref.get(id);
   /** Koin yang hasil call-nya masih dicatat atau disebut dompet dan daftar trending. */
   private kept(now: number) {
-    const s = new Set<string>();
+    const s = new Set<string>(this.pins);
     for (const x of [...this.calls, ...this.control]) if (now - x.t < DAY) s.add(x.id);
     for (const x of this.trend.slice(0, 60)) s.add(x.id);
     for (const x of this.trades.values()) if (now - x.t < 3 * HOUR) s.add(x.mint);
     return s;
+  }
+
+  /* ---------- pencarian ---------- */
+  /** Cari koin Solana mana pun menurut nama, simbol, atau alamat, lalu nilai dengan aturan yang sama. */
+  async find(q: string): Promise<Row[]> {
+    const ids = this.take(await this.tokens(`search?query=${encodeURIComponent(q.trim().slice(0, 60))}`));
+    const now = Date.now(), net = netWallets([...this.trades.values()], now - 6 * HOUR);
+    return ids.slice(0, 20).flatMap((id) => { const c = this.get(id), w = net.get(id) ?? { kol: 0, smart: 0 }; return c ? [{ c, r: analyze(c, now, w), ...w }] : []; });
+  }
+  pin(id: string) {
+    if (!ADDR.test(id)) return;
+    this.pins = [id, ...this.pins.filter((x) => x !== id)].slice(0, 10);
+    if (!this.get(id)) this.wanted.add(id);
+  }
+
+  /* ---------- koin sepi ---------- */
+  /** DexScreener menjawab 30 koin sekali panggil, jadi koin yang sepi tetap dijaga tanpa memakan jatah Jupiter. */
+  private async stepNap() {
+    const now = Date.now(), rest = (this.o.by === "robot" ? 3 : 5) * MIN;
+    const ids = [...this.nap].filter(([, x]) => now - x.up > rest).sort((a, b) => a[1].up - b[1].up).slice(0, 30).map(([id]) => id);
+    if (ids.length < 30 && !ids.some((id) => now - this.nap.get(id)!.up > 2 * rest)) return void (await sleep(3_000));
+    for (const id of ids) this.nap.get(id)!.up = now;
+    for (const p of await this.dex.call<any[]>(`${DEXS}tokens/v1/solana/${ids.join(",")}`)) if (awake(p) && this.nap.has(p.baseToken?.address)) this.wanted.add(p.baseToken.address);
   }
 
   /* ---------- trending ---------- */
@@ -254,7 +304,7 @@ export class Engine {
       this.dex.call<any[]>(`${DEXS}token-boosts/top/v1`).then((a) => { this.lists.boost = a.filter((x) => x.chainId === "solana").map((x) => x.tokenAddress); }),
       this.dex.call<any[]>(`${DEXS}token-profiles/latest/v1`).then((a) => { for (const x of a) if (x.chainId === "solana" && ADDR.test(x.tokenAddress) && !this.get(x.tokenAddress)) this.wanted.add(x.tokenAddress); }),
       this.dex.call<any[]>(`${DEXS}metas/trending/v1`).then((a) => { this.metas = a.slice(0, 16).map((m) => ({ name: m.name, mc: m.marketCap, vol: m.volume, n: m.tokenCount, h1: m.marketCapChange?.h1 ?? 0, h24: m.marketCapChange?.h24 ?? 0 })); }),
-      this.gt.call<any>(`${GT}trending_pools?duration=1h&include=base_token`).then((j) => {
+      this.covered() ? null : this.gt.call<any>(`${GT}trending_pools?duration=1h&include=base_token`).then((j) => {
         const id = (p: any) => String(p.relationships?.base_token?.data?.id ?? "").replace(/^solana_/, "");
         for (const p of j.data ?? []) if (ADDR.test(id(p))) this.pools.set(id(p), p.attributes.address);
         this.lists.gt = (j.data ?? []).map(id).filter((x: string) => ADDR.test(x));
@@ -264,6 +314,7 @@ export class Engine {
     this.rank();
   }
   private async stepCg() {
+    if (this.covered()) return;
     const j = await this.cg.call<any>(`${CG}search/trending`);
     const found: string[] = [];
     for (const { item } of j.coins ?? []) {
@@ -331,21 +382,43 @@ export class Engine {
   }
   /** Transaksi terakhir koin yang sedang dinilai, untuk menangkap dompet dikenal yang belum terbaca dari alamatnya. */
   private async stepGt() {
+    if (this.covered()) return void (await sleep(30_000));
     const now = Date.now();
     const rows = this.rows(now).filter((x) => x.r.verdict !== "lewat").slice(0, 14).map((x) => x.c.id);
     const mints = [...new Set([...rows, ...this.trend.slice(0, 14).map((x) => x.id)])].filter((id) => now - (this.lastGt.get(id) ?? 0) > 100_000);
     const mint = mints.sort((a, b) => (this.lastGt.get(a) ?? 0) - (this.lastGt.get(b) ?? 0))[0];
     if (!mint) return void (await sleep(2_000));
-    if (!this.pools.has(mint)) {
+    if (!this.pools.get(mint)) {
       const need = [mint, ...mints.filter((m) => m !== mint && !this.pools.has(m))].slice(0, 30);
       const a = await this.dex.call<any[]>(`${DEXS}tokens/v1/solana/${need.join(",")}`);
-      for (const p of a.sort((x, y) => (y.volume?.h1 ?? 0) - (x.volume?.h1 ?? 0))) if (!this.pools.has(p.baseToken?.address)) this.pools.set(p.baseToken.address, p.pairAddress);
-      if (!this.pools.has(mint)) this.lastGt.set(mint, now + 5 * MIN); // belum terdaftar, coba lagi nanti
+      for (const p of a.sort((x, y) => (y.volume?.h1 ?? 0) - (x.volume?.h1 ?? 0))) if (!this.pools.get(p.baseToken?.address)) this.pools.set(p.baseToken.address, p.pairAddress);
+      if (!this.pools.get(mint)) this.lastGt.set(mint, now + 5 * MIN); // belum terdaftar, coba lagi nanti
       return;
     }
     this.lastGt.set(mint, now);
     const j = await this.gt.call<any>(`${GT}pools/${this.pools.get(mint)}/trades?trade_volume_in_usd_greater_than=20`);
     for (const t of matchTrades(j.data, mint, this.known())) if (!this.trades.has(t.id + t.w)) this.addTrade(t);
+  }
+
+  /** Lengkapi menit yang terlewat saat robot tidak jalan, dari riwayat harga GeckoTerminal. */
+  private async stepFill() {
+    const now = Date.now(), x = [...this.calls, ...this.control].find((c) => gapAt(c, now) > 0);
+    if (!x) return void (await sleep(30_000));
+    const upTo = gapAt(x, now);
+    if (!this.pools.has(x.id)) {
+      const a = await this.dex.call<any[]>(`${DEXS}tokens/v1/solana/${x.id}`);
+      this.pools.set(x.id, a.sort((p, q) => (q.volume?.h24 ?? 0) - (p.volume?.h24 ?? 0))[0]?.pairAddress ?? null);
+    }
+    const pool = this.pools.get(x.id);
+    if (!pool) { x.f = upTo; return; }
+    let list: Candle[] = [];
+    try {
+      const end = Math.floor(Math.min(now, x.t + DAY + 30 * MIN) / 1000);
+      list = (await this.gt.call<any>(`${GT}pools/${pool}/ohlcv/minute?aggregate=5&limit=320&before_timestamp=${end}`)).data?.attributes?.ohlcv_list ?? [];
+    } catch (e) { if (!/menjawab 4/.test((e as Error).message)) throw e; } // pool tidak dikenal: jangan ditanya terus
+    x.f = upTo;
+    const c = this.get(x.id), supply = c && c.p > 0 && !rugged(c) ? c.mc / c.p : 1e9;
+    this.o.log?.(`lengkapi ${x.s}: ${backfill(x, list, supply, upTo) ? "terisi" : "riwayat tidak cocok"}`);
   }
 
   /* ---------- nilai, call, terbitkan ---------- */
@@ -368,7 +441,7 @@ export class Engine {
       this.calls.unshift(newCall(c, now, this.o.by, r.score, r.text));
       this.o.log?.(`CALL ${c.s} mc ${Math.round(c.mc)} skor ${r.score}`);
       // pembanding: koin acak yang sama-sama hidup tapi tidak dipilih
-      const pool = rows.filter((x) => x.r.verdict !== "call" && !had.has(x.c.id));
+      const pool = rows.filter((x) => x.r.verdict !== "call" && x.c.m5.tr >= ACTIVE && !had.has(x.c.id));
       const twin = pool[Math.floor(Math.random() * pool.length)]?.c;
       if (twin) { had.add(twin.id); this.control.unshift(newCall(twin, now, this.o.by, 0, "")); }
     }
@@ -378,10 +451,16 @@ export class Engine {
   }
   private prune(now: number) {
     const kept = this.kept(now);
+    for (const [id, x] of this.nap) if (now - x.t > DAY) this.nap.delete(id);
     for (const c of this.coins.values()) {
       if (now - c.t > DAY && kept.has(c.id)) this.ref.set(c.id, c);
-      if (now - c.t > DAY || every(c, now, kept.has(c.id)) === null) this.coins.delete(c.id);
+      if (now - c.t > DAY) this.coins.delete(c.id);
+      else if (every(c, now, kept.has(c.id)) === null) {
+        this.coins.delete(c.id);
+        if (c.h >= 60 && c.liq >= 1_000) this.nap.set(c.id, { t: c.t, up: now }); // pernah punya peminat: jaga, siapa tahu bangun lagi
+      }
     }
+    if (this.nap.size > 5_000) for (const [id] of [...this.nap].sort((a, b) => a[1].t - b[1].t).slice(0, this.nap.size - 5_000)) this.nap.delete(id);
     const used = new Set([...this.trades.values()].map((t) => t.mint));
     for (const c of this.ref.values()) if (!kept.has(c.id) && !used.has(c.id) && now - c.up > HOUR) this.ref.delete(c.id);
     for (const [k, t] of this.trades) if (now - t.t > 2 * DAY) this.trades.delete(k);
@@ -400,13 +479,13 @@ export class Engine {
     const score = new Map(rows.map((x) => [x.c.id, x.r.score]));
     const trades = [...this.trades.values()].sort((a, b) => b.t - a.t).slice(0, 400);
     const coins: Record<string, Coin> = {};
-    for (const id of [...this.calls.map((x) => x.id), ...trades.map((x) => x.mint), ...this.trend.map((x) => x.id)]) { const c = this.get(id); if (c) coins[id] = c; }
+    for (const id of [...this.pins, ...this.calls.map((x) => x.id), ...trades.map((x) => x.mint), ...this.trend.map((x) => x.id)]) { const c = this.get(id); if (c) coins[id] = c; }
     const span = Math.min(5 * MIN, now - this.started) / MIN;
     this.o.onState({
       now, started: this.started, solUsd: this.solUsd,
       src: Object.fromEntries([this.jup, this.pump, this.dex, this.gt, this.cg, this.rpc].map((s) => [s.name, s.state])),
       funnel: {
-        seen: this.coins.size, busy: rows.length, safe: rows.filter((x) => !x.r.blocks.length).length,
+        seen: this.coins.size + this.nap.size, read: [...this.coins.values()].filter((c) => c.chk > 0).length, busy: rows.length, safe: rows.filter((x) => !x.r.blocks.length).length,
         call: rows.filter((x) => x.r.verdict === "call").length, perMin: span > 0.7 ? this.born.length / span : null,
       },
       day: this.day,
@@ -422,6 +501,8 @@ export class Engine {
       v: 1, at: now, since: this.since, coins: live, ref: [...this.ref.values()].filter((c) => kept.has(c.id) || [...this.trades.values()].some((t) => t.mint === c.id)).slice(0, 400),
       calls: this.calls.slice(0, 500), control: this.control.slice(0, 500), trades: [...this.trades.values()].sort((a, b) => b.t - a.t).slice(0, 1500),
       smart: this.smart, trend: this.trend, metas: this.metas, hours: this.hours,
+      nap: [...this.nap].slice(-1500).map(([id, x]) => [id, x.t]),
+      lists: Object.fromEntries(["gt", "cg"].filter((k) => this.lists[k]).map((k) => [k, this.lists[k]])), watch: [...this.watch],
     };
   }
 }
