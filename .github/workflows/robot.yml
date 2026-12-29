@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }} # kode baru langsung dipakai, tidak menunggu putaran lama selesai
 permissions:
   contents: write
+  actions: write # untuk memanggil putaran berikutnya
 jobs:
   catat:
     runs-on: ubuntu-latest
@@ -43,5 +44,12 @@ jobs:
           done
           wait $pid
           publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Jadwal GitHub bisa terlambat berjam-jam (29 Des 2026: jeda 3 jam), jadi putaran yang selesai normal memanggil penerusnya.
+      # Kalau gagal tidak memanggil, supaya tidak berputar terus; jadwal di atas yang menghidupkannya lagi.
+      - name: Panggil putaran berikutnya
+        if: success() && github.ref == 'refs/heads/main'
+        run: gh workflow run robot.yml --ref main --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
