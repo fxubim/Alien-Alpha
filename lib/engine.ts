@@ -27,12 +27,17 @@ class Source {
   state: SrcState = { ok: 0, err: null };
   private gate: Promise<unknown> = Promise.resolve();
   private wait = 0;
-  constructor(public name: string, private gap: number, private back = 5_000) {}
+  constructor(public name: string, private gap: number, private back = 5_000, private sparse = false) {}
   call<T>(url: string, init?: RequestInit): Promise<T> {
     const run = this.gate.then(async () => {
       try {
         const r = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
         if (r.status === 429) throw new Error(`${this.name} dibatasi sementara`);
+        if (this.sparse && (r.status === 400 || r.status === 404)) { // koin ini belum punya laporan, layanannya sendiri sehat
+          this.state = { ok: Date.now(), err: null };
+          this.wait = 0;
+          return null as T;
+        }
         if (!r.ok) throw new Error(`${this.name} menjawab ${r.status}`);
         const j = (await r.json()) as T;
         this.state = { ok: Date.now(), err: null };
@@ -106,7 +111,7 @@ export class Engine {
   private cg = new Source("CoinGecko", 9_000);
   private rpc = new Source("Node Solana", 1_050);
   private pump = new Source("PumpPortal", 0);
-  private rug = new Source("RugCheck", 4_100); // batasnya 15 panggilan per menit
+  private rug = new Source("RugCheck", 4_100, 5_000, true); // batasnya 15 panggilan per menit
   private burnt = new Map<string, number>(); // pembuat yang koinnya pernah habis likuiditasnya
   private scanned = new Map<string, number>(); // kapan terakhir diminta, juga kalau gagal
 
