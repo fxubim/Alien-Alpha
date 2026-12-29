@@ -101,7 +101,7 @@ td.lists, th.lists, td.why, th.why { text-align: left; } .lists { white-space: n
 .note { margin-top: 22px; color: var(--mut); max-width: 78ch; } .note summary { cursor: pointer; color: var(--ink); font-weight: 550; } .note p { margin-top: 8px; }
 .metas h2 { margin: 4px 0 8px; } .metas ul { scrollbar-width: thin; scrollbar-color: var(--line) transparent; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
 .metas li { flex: none; background: var(--panel); border-radius: 9px; padding: 9px 13px; } .metas li b { margin-right: 8px; } .metas small { display: block; }
-.rapor { max-width: 760px; } .rapor h3 { margin: 26px 8px 0; } .rapor p { margin: 12px 8px; max-width: 70ch; }
+.rapor { max-width: 760px; } .rapor h3 { margin: 26px 8px 0; } .rapor p { margin: 12px 8px; max-width: 70ch; } .rapor td:first-child, .rapor th { white-space: normal; }
 .ratio { display: inline-block; min-width: 130px; padding: 2px 8px; border-radius: 5px; background: linear-gradient(90deg, color-mix(in srgb, var(--mut) 30%, transparent) calc(var(--s) * 100%), var(--panel) 0); } .ratio.us { font-weight: 650; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 38%, transparent) calc(var(--s) * 100%), var(--panel) 0); }
 footer { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--mut); } footer p { max-width: 95ch; }
 
