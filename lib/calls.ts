@@ -1,17 +1,21 @@
 import { DAY, MIN, REF, rugged } from "./score";
+import { LIMIT } from "./risk";
 import type { Call, Coin } from "./types";
 
 export const MARKS = [15, 60, 360, 1440];
 /** Naikkan setiap kali syarat atau skor berubah, supaya rapor tidak mencampur aturan lama dan baru. */
-export const RULES = 3;
+export const RULES = 4;
 export const KEEP = 7 * DAY;
 
 export const newCall = (c: Coin, now: number, by: Call["by"], sc: number, text: string): Call => ({
-  id: c.id, s: c.s, n: c.n, ic: c.ic, t: now, born: c.t, by, mc0: c.mc, sc, text, peak: c.mc, low: c.mc, last: c.mc, up: now, m: {}, rv: RULES, hit: c.mc >= REF ? now : null,
+  id: c.id, s: c.s, n: c.n, ic: c.ic, t: now, born: c.t, by, mc0: c.mc, sc, text, peak: c.mc, low: c.mc, last: c.mc, up: now, m: {}, rv: RULES, hit: c.mc >= REF ? now : null, dev: c.dev,
+  tr: { made: c.devMints, grad: c.devGrad ?? 0, bal: c.devBal, top: c.top, lp: !!c.lp, sc: c.sc },
 });
 
 /** Catat harga terbaru sebuah call. Hanya 24 jam pertama yang dihitung. */
 export function follow(x: Call, c: Coin | undefined): void {
+  // koin pembanding biasanya baru dipindai sesudah dicatat. Pindaian yang terlambat ditolak, karena sudah melihat hasilnya
+  if (c?.sc && x.tr && !x.tr.sc && c.sc.at - x.t < 10 * MIN) x.tr.sc = c.sc;
   if (!c || c.up <= x.up || (c.mc <= 0 && !rugged(c)) || c.up - x.t > DAY + 10 * MIN) return;
   for (const m of MARKS) if (x.m[m] === undefined && c.up >= x.t + m * MIN && c.up < x.t + m * MIN * 1.4 + 5 * MIN) x.m[m] = c.mc;
   x.last = c.mc;
@@ -54,6 +58,22 @@ export function mergeCalls(a: Call[], b: Call[]): Call[] {
     out.set(x.id, { ...first, m: x.t === o.t ? { ...o.m, ...x.m } : { ...first.m }, f: x.t === o.t ? Math.max(x.f ?? 0, o.f ?? 0) : first.f, last: late.last, up: late.up, peak: Math.max(x.peak, o.peak), low: Math.min(x.low, o.low), hit: x.hit && o.hit ? Math.min(x.hit, o.hit) : x.hit ?? o.hit });
   }
   return [...out.values()].sort((p, q) => q.t - p.t);
+}
+
+/** Tanda risiko yang diuji di rapor. null = tidak terbaca saat dicatat. */
+export const SIGNS: [label: string, test: (t: NonNullable<Call["tr"]>) => boolean | null][] = [
+  ["Likuiditas tidak terkunci penuh", (t) => (t.sc && t.sc.lock !== null ? t.sc.lock < LIMIT.lock : null)],
+  ["Dompet terhubung memegang 10% ke atas", (t) => (t.sc ? t.sc.ins >= LIMIT.insiderWarn : null)],
+  ["Satu dompet memegang 8% ke atas", (t) => (t.sc ? t.sc.max >= LIMIT.holderWarn : null)],
+  ["Pembuat pernah merilis lebih dari 5 koin", (t) => (t.made === null ? null : t.made > LIMIT.serial)],
+  ["Pembuat pernah merilis 100 koin ke atas", (t) => (t.made === null ? null : t.made >= LIMIT.factory)],
+  ["Tidak lewat launchpad", (t) => !t.lp],
+];
+/** Berapa banyak koin yang jatuh 80% ke atas, dengan dan tanpa tiap tanda. Call dan koin acak dihitung bersama. */
+export function signs(all: Call[], now: number) {
+  const done = all.filter((x) => x.tr && now - x.t >= 60 * MIN && x.m[60] !== undefined);
+  const cut = (a: Call[]) => ({ n: a.length, dead: a.filter((x) => x.low <= 0.2 * x.mc0).length });
+  return SIGNS.map(([label, test]) => ({ label, yes: cut(done.filter((x) => test(x.tr!) === true)), no: cut(done.filter((x) => test(x.tr!) === false)) }));
 }
 
 export interface Stats { n: number; med: number | null; twice: number; half: number; hit: number }

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import kol from "../config/kol.json";
-import { backfill, type Candle, follow, gapAt, mergeCalls, newCall, stats } from "../lib/calls";
+import { backfill, type Candle, follow, gapAt, mergeCalls, newCall, signs, stats } from "../lib/calls";
 import { awake, Engine, every } from "../lib/engine";
 import { decode58, encode58, tradeAccounts } from "../lib/pda";
+import { checks, toScan } from "../lib/risk";
 import { alive, analyze, blocks, HOUR, MIN, toCoin } from "../lib/score";
 import { notable, rankTrend } from "../lib/trend";
-import type { Coin } from "../lib/types";
+import type { Coin, Scan } from "../lib/types";
 import { matchTrades, netWallets, parseTrade, pickSmart, SOL } from "../lib/wallets";
 
 const now = 1_800_000_000_000;
@@ -14,7 +15,8 @@ const raw = (o: any = {}) => ({
   id: "A".repeat(43), name: "Uji", symbol: "UJI", launchpad: "pump.fun", firstPool: { createdAt: new Date(now - HOUR).toISOString() }, mcap: 60_000, usdPrice: 0.00006, liquidity: 15_000, holderCount: 900,
   audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 15, devMints: 1 }, organicScore: 55, twitter: "https://x.com/a", stats5m: s(), stats1h: s({ priceChange: 60 }), stats24h: s(), ...o,
 });
-const coin = (o: any = {}): Coin => toCoin(raw(o), now)!;
+const scan = (o: Partial<Scan> = {}): Scan => ({ at: now, lock: 100, ins: 2, net: 3, max: 3, trap: false, past: 0, ...o });
+const coin = (o: any = {}, sc: Scan | undefined = scan()): Coin => ({ ...toCoin(raw(o), now)!, sc });
 
 describe("skor dan call", () => {
   it("memanggil koin kuat di bawah $100K", () => expect(analyze(coin(), now).verdict).toBe("call"));
@@ -48,6 +50,47 @@ describe("skor dan call", () => {
   });
   it("membuang tautan yang bukan http", () => expect(coin({ twitter: "javascript:alert(1)" }).tw).toBeUndefined());
   it("alive membatasi umur dan market cap", () => { expect(alive(coin(), now)).toBe(true); expect(alive(coin({ mcap: 2e6 }), now)).toBe(false); });
+});
+
+describe("pembuat dan keamanan", () => {
+  const seen = (c: Coin) => analyze(c, now);
+  const report = (o: any = {}) => ({
+    token: { supply: 1000 }, topHolders: [{ address: "a1", owner: "pool", pct: 60 }, { address: "a2", owner: "kunci", pct: 20 }, { address: "a3", owner: "orang", pct: 6 }],
+    markets: [{ pubkey: "kecil", lp: { lpLockedPct: 0, quoteUSD: 10, baseUSD: 10 } }, { pubkey: "pool", lp: { lpLockedPct: 100, quoteUSD: 9000, baseUSD: 9000 } }],
+    knownAccounts: { kunci: { type: "LOCKER" }, orang: { type: "CREATOR" } }, insiderNetworks: [{ currentHolding: 100 }, { currentHolding: 50 }], graphInsidersDetected: 9, ...o,
+  });
+  it("meringkas laporan RugCheck: pool terbesar yang dinilai, pool dan pengunci bukan pemegang", () => {
+    expect(toScan(report(), now)).toMatchObject({ lock: 100, ins: 15, net: 9, max: 6, trap: false });
+    expect(toScan(report({ transferFee: { pct: 5 } }), now)!.trap).toBe(true);
+    expect(toScan(report({ token_extensions: { permanentDelegate: "x" } }), now)!.trap).toBe(true);
+  });
+  it("laporan yang belum lengkap berarti belum tahu, bukan aman", () => {
+    for (const bad of [null, {}, report({ markets: [] }), report({ token: null })]) expect(toScan(bad, now)).toBeNull();
+    expect(checks(coin({}, scan({ lock: null }))).find((k) => k.k === "lock")!.tone).toBe("warn");
+  });
+  it("koin yang belum atau sudah lama dipindai tidak boleh jadi call", () => {
+    const c = coin(); c.sc = undefined;
+    expect(seen(c)).toMatchObject({ verdict: "pantau" });
+    expect(seen(c).text).toContain("belum selesai dipindai");
+    expect(seen(coin({}, scan({ at: now - 20 * MIN }))).verdict).toBe("pantau");
+  });
+  it("tanda bahaya menggugurkan koin sekuat apa pun skornya", () => {
+    for (const x of [{ lock: 0 }, { ins: 82 }, { max: 40 }, { trap: true }]) expect(seen(coin({}, scan(x))).verdict).toBe("lewat");
+    expect(seen({ ...coin(), burn: true }).blocks[0]).toContain("likuiditasnya habis");
+    expect(seen({ ...coin(), sus: true }).verdict).toBe("lewat");
+  });
+  it("pembuat yang merilis banyak koin ditolak walau sebagian lulus ke bursa", () => {
+    const tone = (devMints: number | undefined, devMigrations = 0) => checks(coin({ audit: { ...raw().audit, devMints, devMigrations } }))[0].tone;
+    expect([tone(1), tone(4, 2), tone(30, 6), tone(99), tone(100, 40), tone(undefined)]).toEqual(["none", "none", "warn", "warn", "bad", "warn"]);
+  });
+  it("rapor tanda risiko memakai ciri saat dicatat dan menolak pindaian yang terlambat", () => {
+    const made = (sc: Scan | undefined, end: number) => { const c = coin(); c.sc = sc; const x = newCall(c, now, "robot", 0, ""); follow(x, { ...coin({ mcap: end }), sc: undefined, up: now + 61 * MIN }); return x; };
+    const a = made(scan({ ins: 60 }), 5_000), b = made(scan(), 60_000), late = made(undefined, 60_000);
+    follow(late, { ...coin(), sc: scan({ at: now + 30 * MIN }) });
+    expect(late.tr!.sc).toBeUndefined();
+    const row = signs([a, b, late], now + 2 * HOUR).find((x) => x.label.startsWith("Dompet terhubung"))!;
+    expect([row.yes, row.no]).toEqual([{ n: 1, dead: 1 }, { n: 1, dead: 0 }]);
+  });
 });
 
 describe("jadwal baca ulang", () => {
@@ -167,6 +210,24 @@ describe("mesin", () => {
     expect(r.c.s).toBe("UJI");
     expect(r.r.verdict).toBe("lewat");
     expect(r.r.parts.length).toBeGreaterThan(5);
+  });
+  it("pindaian bertahan saat angka harga dibaca ulang dan saat catatan robot masuk", async () => {
+    const t = Date.now(), e = new Engine({ by: "browser", kols: [] }), live = raw({ firstPool: { createdAt: new Date(t - HOUR).toISOString() } });
+    const mine = { ...toCoin(live, t - MIN)!, sc: scan({ at: t }) };
+    e.coins.set(mine.id, mine);
+    answer(() => [200, [live]]);
+    await e.find("uji");
+    expect(e.get(mine.id)!.sc!.at).toBe(t);
+    e.seed({ coins: [{ ...toCoin(live, t + MIN)!, sc: scan({ at: t + 5 }) }] }, true);
+    expect(e.get(mine.id)!.sc!.at).toBe(t + 5);
+  });
+  it("pembuat yang koinnya habis likuiditasnya diingat dan koin berikutnya ditolak", async () => {
+    const t = Date.now(), e = new Engine({ by: "robot", kols: [] }), at = { createdAt: new Date(t - HOUR).toISOString() };
+    e.coins.set("A".repeat(43), toCoin(raw({ dev: "jahat", firstPool: at }), t - MIN)!);
+    answer(() => [200, [raw({ dev: "jahat", firstPool: at, mcap: undefined, liquidity: 0.01 }), raw({ id: "B".repeat(43), dev: "jahat", firstPool: at })]]);
+    await e.find("uji");
+    expect(e.get("B".repeat(43))!.burn).toBe(true);
+    expect(e.save().burnt).toEqual([["jahat", expect.any(Number)]]);
   });
   it("koin sepi disimpan, bukan dilupakan, dan ikut tersimpan robot", () => {
     const e = new Engine({ by: "robot", kols: [] }), t = Date.now();

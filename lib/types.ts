@@ -27,7 +27,12 @@ export interface Coin {
   top: number | null; // % dikuasai pemegang terbesar
   mintOff: boolean;
   freezeOff: boolean;
-  devMints: number | null; // koin lain yang pernah dibuat pembuatnya
+  devMints: number | null; // koin yang pernah dibuat pembuatnya
+  devGrad?: number; // di antaranya, yang lulus ke bursa
+  devBal: number | null; // % yang masih dipegang pembuatnya
+  sus?: boolean; // ditandai mencurigakan oleh Jupiter
+  burn?: boolean; // koin lain dari pembuat ini pernah terekam likuiditasnya habis
+  sc?: Scan; // hasil pindai RugCheck terakhir
   org: number; // skor organik Jupiter 0-100
   tw?: string;
   web?: string;
@@ -41,6 +46,19 @@ export interface Coin {
   chk: number; // sudah berapa kali diperiksa
 }
 
+/** Ringkasan laporan RugCheck. */
+export interface Scan {
+  at: number;
+  lock: number | null; // % likuiditas pool utama yang terkunci
+  ins: number; // % koin di kelompok dompet yang saling terhubung
+  net: number; // jumlah dompetnya
+  max: number; // % dipegang satu dompet terbesar di luar pool
+  trap: boolean; // kontrak bisa memotong, menahan, atau mengambil koin
+  past: number; // koin lain pembuat yang dikenal RugCheck
+}
+/** Satu pemeriksaan keamanan. none = belum bisa dinilai. */
+export interface Check { k: string; label: string; tone: "ok" | "warn" | "bad" | "none"; note: string }
+
 export interface Part { k: string; label: string; got: number; max: number; note: string }
 export type Verdict = "call" | "pantau" | "lewat";
 export interface Report {
@@ -49,6 +67,7 @@ export interface Report {
   parts: Part[];
   blocks: string[]; // syarat wajib yang gagal
   risks: string[]; // hal yang perlu diwaspadai, tidak menggugurkan
+  checks: Check[]; // pemeriksaan pembuat dan keamanan, termasuk yang lolos
   text: string;
 }
 
@@ -70,6 +89,9 @@ export interface Call {
   m: Record<string, number>; // market cap pada menit ke-15, 60, 360, 1440
   rv: number; // versi aturan saat call dibuat
   hit: number | null; // kapan menyentuh $1M
+  dev?: string;
+  /** Ciri risiko saat dicatat, untuk menguji belakangan tanda mana yang benar-benar membedakan hasil. */
+  tr?: { made: number | null; grad: number; bal: number | null; top: number | null; lp: boolean; sc?: Scan };
   f?: number; // sampai menit ke berapa riwayat harganya sudah dilengkapi
 }
 
@@ -111,6 +133,8 @@ export interface Saved {
   trend: Trend[];
   metas: Meta[];
   hours: Record<string, [born: number, checked: number]>;
+  /** Pembuat yang koinnya pernah terekam habis likuiditasnya, dan kapan. */
+  burnt?: [dev: string, t: number][];
   /** Koin yang sedang sepi, hanya untuk robot. Tidak dikirim ke pengunjung. */
   nap?: [id: string, born: number][];
   /** Daftar yang batas panggilannya ketat, dibaca robot saja lalu dipakai bersama. */

@@ -101,7 +101,7 @@ td.lists, th.lists, td.why, th.why { text-align: left; } .lists { white-space: n
 .note { margin-top: 22px; color: var(--mut); max-width: 78ch; } .note summary { cursor: pointer; color: var(--ink); font-weight: 550; } .note p { margin-top: 8px; }
 .metas h2 { margin: 4px 0 8px; } .metas ul { scrollbar-width: thin; scrollbar-color: var(--line) transparent; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
 .metas li { flex: none; background: var(--panel); border-radius: 9px; padding: 9px 13px; } .metas li b { margin-right: 8px; } .metas small { display: block; }
-.rapor { max-width: 760px; } .rapor p { margin: 12px 8px; max-width: 70ch; }
+.rapor { max-width: 760px; } .rapor h3 { margin: 26px 8px 0; } .rapor p { margin: 12px 8px; max-width: 70ch; }
 .ratio { display: inline-block; min-width: 130px; padding: 2px 8px; border-radius: 5px; background: linear-gradient(90deg, color-mix(in srgb, var(--mut) 30%, transparent) calc(var(--s) * 100%), var(--panel) 0); } .ratio.us { font-weight: 650; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 38%, transparent) calc(var(--s) * 100%), var(--panel) 0); }
 footer { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--mut); } footer p { max-width: 95ch; }
 
@@ -115,6 +115,8 @@ footer { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line);
 .detail dl { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 24px; padding: 14px 18px; border-top: 1px solid var(--line); } .detail dl div { display: flex; justify-content: space-between; } dt { color: var(--mut); } dd { font-weight: 600; }
 .parts li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-bottom: 11px; } .parts b { font-weight: 650; } .parts b i { font-style: normal; font-weight: 400; color: var(--mut); } .parts small, .meter { grid-column: 1 / -1; }
 .meter { height: 5px; border-radius: 3px; background: var(--panel2); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 3px; background: var(--watch); transform: scaleX(var(--s)); transform-origin: left; }
+.checks li { padding: 0 0 9px 18px; position: relative; } .checks li::before { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--tone); } .checks b { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; } .checks b span { color: var(--tone); } .checks small { display: block; }
+.checks .ok { --tone: var(--up); } .checks .warn { --tone: var(--accent); color: inherit; } .checks .bad { --tone: var(--dn); } .checks .none { --tone: var(--mut); } .checks .none::before { background: none; border: 2px solid var(--mut); }
 .risks li { padding: 2px 0; } .who li { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; padding: 3px 0; } .who .mut { text-align: right; } .pad { padding: 14px 18px; }
 
 /* Gerak yang menjawab tindakan pengguna. Titik di peta, angka, dan urutan tabel digerakkan dari komponennya. */

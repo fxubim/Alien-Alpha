@@ -8,6 +8,7 @@ import { Logo, Pct } from "./bits";
 import { Flash } from "./motion";
 
 const VERDICT = { call: "Layak call", pantau: "Dipantau", lewat: "Tidak lolos" };
+const TONE = { ok: "Aman", warn: "Waspada", bad: "Bahaya", none: "Belum terbukti" };
 export default function Detail({ s, id, extra, close }: { s: State; id: string | null; extra?: Coin; close: () => void }) {
   const [copied, setCopied] = useState(""), [light, setLight] = useState(false);
   useEffect(() => { const f = () => setLight(document.documentElement.dataset.theme === "siang"); f(); addEventListener("look", f); return () => removeEventListener("look", f); }, []);
@@ -15,6 +16,7 @@ export default function Detail({ s, id, extra, close }: { s: State; id: string |
   if (!id || !c) return <aside className="detail"><header><div className="grow"><h2>{id ? short(id) : ""}</h2></div><button className="x" onClick={close} aria-label="Tutup analisa">✕</button></header><p className="empty pad">Mengambil data koin ini. Kalau tidak muncul dalam satu menit, Jupiter tidak mengenal alamatnya.</p></aside>;
   const young = s.now - c.t < 864e5, call = s.calls.find((x) => x.id === id);
   const r = row?.r ?? analyze(c, s.now, netWallets(s.trades, s.now - 216e5).get(id));
+  const noted = new Set(r.checks.map((k) => k.note)), other = [...r.blocks.filter((b) => young || !b.startsWith("Umurnya")), ...r.risks].filter((b) => !noted.has(b));
   const who = s.trades.filter((t) => t.mint === id).slice(0, 6);
   const copy = () => navigator.clipboard?.writeText(id).then(() => { setCopied(id); setTimeout(() => setCopied(""), 1500); });
   return (
@@ -49,7 +51,10 @@ export default function Detail({ s, id, extra, close }: { s: State; id: string |
         {c.tg && <a href={c.tg} target="_blank" rel="noreferrer nofollow">Telegram</a>}
       </div>
       <div className="chart"><p>Memuat grafik dari DexScreener…</p><iframe key={`${id}${light}`} title={`Grafik harga ${c.s}`} src={`https://dexscreener.com/solana/${id}?embed=1&loadChartSettings=0&chartLeftToolbar=0&chartTheme=${light ? "light" : "dark"}&theme=${light ? "light" : "dark"}&trades=0&info=0&interval=1`} /></div>
-      {(r.blocks.length > 0 || r.risks.length > 0) && <section><h3>Risiko</h3><ul className="risks">{r.blocks.filter((b) => young || !b.startsWith("Umurnya")).map((b) => <li key={b} className="dn">{b}</li>)}{r.risks.map((b) => <li key={b}>{b}</li>)}</ul></section>}
+      <section><h3>Pembuat dan keamanan</h3>
+        <ul className="checks">{r.checks.map((k) => <li key={k.k} className={k.tone}><b>{k.label}<span>{TONE[k.tone]}</span></b><small>{k.note}</small></li>)}</ul>
+        <p className="mut"><small>{c.sc ? `Dipindai lewat RugCheck ${age(s.now - c.sc.at)} lalu. ` : ""}Lolos semua pemeriksaan bukan jaminan. Pembuat masih bisa menjual koinnya kapan saja.</small></p></section>
+      {other.length > 0 && <section><h3>Risiko lain</h3><ul className="risks">{other.map((b) => <li key={b} className={r.blocks.includes(b) ? "dn" : ""}>{b}</li>)}</ul></section>}
       <section><h3>Rincian skor</h3><ul className="parts">{r.parts.map((p) => (
         <li key={p.k}><span>{p.label}</span><b>{Math.round(p.got)}<i>/{p.max}</i></b><span className="meter" role="meter" aria-label={p.label} aria-valuemin={0} aria-valuemax={p.max} aria-valuenow={Math.max(0, Math.round(p.got))}><i style={{ "--s": Math.max(0, p.got / p.max) } as React.CSSProperties} /></span><small>{p.note}</small></li>
       ))}</ul></section>

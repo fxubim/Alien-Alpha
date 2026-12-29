@@ -23,6 +23,8 @@ Uji: `npm test` dan `npm run typecheck`.
 
 - `lib/engine.ts` adalah satu mesin untuk dua tempat: browser pengunjung (data langsung) dan robot GitHub Actions (mencatat saat web tidak dibuka).
 - `lib/score.ts` berisi syarat wajib, skor, dan kalimat analisa. Ini aturan hitung, bukan model AI, dan bobotnya belum teruji.
+- `lib/risk.ts` memeriksa pembuat dan keamanan: banyaknya koin yang pernah dirilis pembuatnya, sisa kepemilikannya, kunci likuiditas, kelompok dompet yang saling terhubung, pemegang terbesar di luar pool, dan jebakan kontrak. Empat yang terakhir dibaca dari RugCheck. Tanpa pindaian berumur di bawah 15 menit, koin tidak bisa jadi call, jadi kalau RugCheck mati, call berhenti. Aturan yang sama ada di `engine/risk.js` milik Alien Call.
+- Pembuat yang koinnya pernah terekam habis likuiditasnya diingat 30 hari, dan koin berikutnya ditolak.
 - `lib/calls.ts` mencatat hasil setiap call dan satu koin acak sebagai pembanding.
 - `lib/pda.ts` menghitung alamat pendamping KOL. Alamat utama mereka dibanjiri kiriman spam, alamat pendamping hanya disentuh saat mereka berdagang.
 - Robot menulis `state.json` ke cabang `data` tiap 5 menit. Web membacanya lewat `/api/robot`.
@@ -33,12 +35,13 @@ Uji: `npm test` dan `npm run typecheck`.
 
 ## Sumber data, semua gratis tanpa kunci
 
-Jupiter Tokens V2, PumpPortal (kelahiran koin pump.fun), DexScreener, GeckoTerminal, CoinGecko, node Solana publik Pocket Network. Daftar smart wallet diambil dari catatan Alien Scope.
+Jupiter Tokens V2, PumpPortal (kelahiran koin pump.fun), DexScreener, GeckoTerminal, CoinGecko, RugCheck (15 panggilan per menit), node Solana publik Pocket Network. Daftar smart wallet diambil dari catatan Alien Scope.
 
 Syarat daftar KOL (`config/kol.json`): nama dan alamat sama persis di minimal dua situs berbeda.
 
 ## Batasan
 
+- Pemeriksaan keamanan hanya menangkap risiko yang terlihat di rantai. Pembuat dengan dompet baru dan bersih tetap bisa menjual semua koinnya.
 - Jupiter memberi sekitar satu panggilan tiap 2 detik. Koin baru dibaca berkala, jadi angka bisa telat 1 sampai 2 menit.
 - Kalau semua jadwal GitHub terlewat selama satu putaran, tetap ada celah sampai jadwal berikutnya datang.
 - Kelahiran koin di luar pump.fun hanya terlihat lewat daftar terbaru Jupiter.

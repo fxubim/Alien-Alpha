@@ -1,6 +1,7 @@
 import { backfill, type Candle, follow, gapAt, KEEP, mergeCalls, newCall } from "./calls";
 import { ACTIVE, alive, analyze, DAY, FLOOR, HOUR, MIN, REF, rugged, toCoin } from "./score";
 import { tradeAccounts } from "./pda";
+import { SCAN_OLD, toScan } from "./risk";
 import { notable, rankTrend } from "./trend";
 import type { Call, Coin, Meta, Row, Saved, Smart, SrcState, State, Trade, Trend } from "./types";
 import { matchTrades, netWallets, parseTrade } from "./wallets";
@@ -11,6 +12,7 @@ const DEXS = "https://api.dexscreener.com/";
 const GT = "https://api.geckoterminal.com/api/v2/networks/solana/";
 const CG = "https://api.coingecko.com/api/v3/";
 const PUMP = "wss://pumpportal.fun/api/data";
+const RUG = "https://api.rugcheck.xyz/v1/tokens/";
 const RPC = "https://solana.api.pocket.network";
 const SOL = "So11111111111111111111111111111111111111112";
 const ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -104,6 +106,9 @@ export class Engine {
   private cg = new Source("CoinGecko", 9_000);
   private rpc = new Source("Node Solana", 1_050);
   private pump = new Source("PumpPortal", 0);
+  private rug = new Source("RugCheck", 4_100); // batasnya 15 panggilan per menit
+  private burnt = new Map<string, number>(); // pembuat yang koinnya pernah habis likuiditasnya
+  private scanned = new Map<string, number>(); // kapan terakhir diminta, juga kalau gagal
 
   constructor(private o: Opt) {
     this.kolSet = new Set(o.kols.map((k) => k.address));
@@ -113,8 +118,10 @@ export class Engine {
   /** Isi awal dari catatan robot atau simpanan browser. Boleh dipanggil berulang. */
   seed(s: Partial<Saved>, robot = false) {
     const now = Date.now();
+    for (const c of [...(s.coins ?? []), ...(s.ref ?? [])]) this.share(c);
     for (const c of s.coins ?? []) if (now - c.t < DAY && (this.coins.get(c.id)?.up ?? 0) < c.up) this.coins.set(c.id, c);
     for (const c of s.ref ?? []) if (!this.coins.has(c.id) && (this.ref.get(c.id)?.up ?? 0) < c.up) this.ref.set(c.id, c);
+    for (const [dev, t] of s.burnt ?? []) this.burnt.set(dev, Math.max(t, this.burnt.get(dev) ?? 0));
     this.calls = mergeCalls(this.calls, s.calls ?? []).filter((x) => now - x.t < KEEP);
     this.control = mergeCalls(this.control, s.control ?? []).filter((x) => now - x.t < KEEP);
     for (const [id, t] of s.nap ?? []) if (now - t < DAY && !this.coins.has(id)) this.nap.set(id, { t, up: 0 });
@@ -131,6 +138,14 @@ export class Engine {
     } else if (s.hours) { this.hours = s.hours; this.since = s.since ?? this.since; }
   }
 
+  /** Pindaian terbaru menang, dari mana pun datangnya. Angka harga dan pindaian datang terpisah. */
+  private share(c: Coin) {
+    const o = this.get(c.id);
+    if (!o) return;
+    if ((o.sc?.at ?? 0) > (c.sc?.at ?? 0)) c.sc = o.sc;
+    else if (c.sc) o.sc = c.sc;
+  }
+
   start() {
     this.listen();
     this.loop(() => this.stepJup(), 100);
@@ -139,6 +154,7 @@ export class Engine {
     this.loop(() => this.stepWallet(), 200);
     this.loop(() => this.stepGt(), 200);
     this.loop(() => this.stepNap(), 200);
+    this.loop(() => this.stepRug(), 200);
     if (this.o.by === "robot") this.loop(() => this.stepFill(), 5_000);
     this.loop(async () => this.publish(), 2_000);
   }
@@ -212,6 +228,9 @@ export class Engine {
       const old = this.coins.get(t?.id);
       const c = toCoin(t, now, (old?.chk ?? 0) + 1);
       if (!c) continue;
+      this.share(c);
+      if (c.dev && old && old.liq >= 1_000 && rugged(c)) this.burnt.set(c.dev, now);
+      if (c.dev && this.burnt.has(c.dev)) c.burn = true;
       if (c.id === SOL) this.solUsd = c.p;
       ids.push(c.id);
       if (now - c.t > DAY) { this.ref.set(c.id, c); this.coins.delete(c.id); continue; }
@@ -291,6 +310,19 @@ export class Engine {
     if (ids.length < 30 && !ids.some((id) => now - this.nap.get(id)!.up > 2 * rest)) return void (await sleep(3_000));
     for (const id of ids) this.nap.get(id)!.up = now;
     for (const p of await this.dex.call<any[]>(`${DEXS}tokens/v1/solana/${ids.join(",")}`)) if (awake(p) && this.nap.has(p.baseToken?.address)) this.wanted.add(p.baseToken.address);
+  }
+
+  /* ---------- keamanan ---------- */
+  /** Pindai calon call lebih dulu, lalu koin yang sedang dibuka, lalu koin pembanding yang baru dicatat. */
+  private async stepRug() {
+    const now = Date.now(), old = (id: string) => now - (this.scanned.get(id) ?? 0) > 60_000 && now - (this.get(id)?.sc?.at ?? 0) > SCAN_OLD / 2;
+    const rows = this.rows(now).filter((x) => x.r.verdict !== "lewat").map((x) => x.c.id);
+    const twins = [...this.calls, ...this.control].filter((x) => x.tr && !x.tr.sc && now - x.t < 9 * MIN).map((x) => x.id);
+    const id = [...twins.slice(0, 1), ...rows.slice(0, 5), ...this.pins.slice(0, 2), ...twins, ...rows.slice(0, 40)].find(old);
+    if (!id) return void (await sleep(1_500));
+    this.scanned.set(id, now);
+    const sc = toScan(await this.rug.call(`${RUG}${id}/report`), Date.now()), c = this.get(id);
+    if (sc && c) c.sc = sc;
   }
 
   /* ---------- trending ---------- */
@@ -464,6 +496,8 @@ export class Engine {
     const used = new Set([...this.trades.values()].map((t) => t.mint));
     for (const c of this.ref.values()) if (!kept.has(c.id) && !used.has(c.id) && now - c.up > HOUR) this.ref.delete(c.id);
     for (const [k, t] of this.trades) if (now - t.t > 2 * DAY) this.trades.delete(k);
+    for (const [k, t] of this.scanned) if (now - t > HOUR) this.scanned.delete(k);
+    for (const [k, t] of this.burnt) if (now - t > 30 * DAY) this.burnt.delete(k);
     this.born = this.born.filter((t) => now - t < 5 * MIN);
     for (const k of Object.keys(this.hours)) if (now - Number(k) * HOUR > 2 * DAY) delete this.hours[k];
   }
@@ -483,7 +517,7 @@ export class Engine {
     const span = Math.min(5 * MIN, now - this.started) / MIN;
     this.o.onState({
       now, started: this.started, solUsd: this.solUsd,
-      src: Object.fromEntries([this.jup, this.pump, this.dex, this.gt, this.cg, this.rpc].map((s) => [s.name, s.state])),
+      src: Object.fromEntries([this.jup, this.pump, this.rug, this.dex, this.gt, this.cg, this.rpc].map((s) => [s.name, s.state])),
       funnel: {
         seen: this.coins.size + this.nap.size, read: [...this.coins.values()].filter((c) => c.chk > 0).length, busy: rows.length, safe: rows.filter((x) => !x.r.blocks.length).length,
         call: rows.filter((x) => x.r.verdict === "call").length, perMin: span > 0.7 ? this.born.length / span : null,
@@ -501,6 +535,7 @@ export class Engine {
       v: 1, at: now, since: this.since, coins: live, ref: [...this.ref.values()].filter((c) => kept.has(c.id) || [...this.trades.values()].some((t) => t.mint === c.id)).slice(0, 400),
       calls: this.calls.slice(0, 500), control: this.control.slice(0, 500), trades: [...this.trades.values()].sort((a, b) => b.t - a.t).slice(0, 1500),
       smart: this.smart, trend: this.trend, metas: this.metas, hours: this.hours,
+      burnt: [...this.burnt].sort((a, b) => b[1] - a[1]).slice(0, 1_000),
       nap: [...this.nap].slice(-1500).map(([id, x]) => [id, x.t]),
       lists: Object.fromEntries(["gt", "cg"].filter((k) => this.lists[k]).map((k) => [k, this.lists[k]])), watch: [...this.watch],
     };
