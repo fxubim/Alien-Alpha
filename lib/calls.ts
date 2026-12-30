@@ -25,6 +25,18 @@ export function follow(x: Call, c: Coin | undefined): void {
   if (!x.hit && c.mc >= REF) x.hit = c.up;
 }
 
+/**
+ * Lengkapi catatan lama yang dibuat sebelum ciri risiko disimpan. Hanya yang nilainya hampir tidak berubah: alamat pembuat, launchpad, dan
+ * jumlah koin pembuat (diuji 29 Des 2026 pada 162 koin, 3 dari 324 pembacaan pindah kelompok). Sebaran pemegang tidak diisi, karena angka
+ * hari ini sudah melihat hasilnya. Mengembalikan pembuatnya kalau likuiditas koin ini terekam habis.
+ */
+export function fillOld(x: Call, c: Coin, now: number): string | undefined {
+  if (x.tr) return;
+  x.dev ??= c.dev;
+  x.tr = { made: c.devMints, grad: c.devGrad ?? 0, bal: null, top: null, lp: !!c.lp, late: now };
+  return x.last === 0 ? x.dev : undefined;
+}
+
 /** Satu batang harga: [detik, buka, tertinggi, terendah, tutup, volume]. */
 export type Candle = [t: number, o: number, h: number, l: number, c: number, v: number];
 /** Menit terakhir yang riwayatnya sudah bisa dan masih perlu dilengkapi. 0 = belum perlu. */
@@ -55,12 +67,12 @@ export function mergeCalls(a: Call[], b: Call[]): Call[] {
     const o = out.get(x.id);
     if (!o) { out.set(x.id, { ...x, m: { ...x.m } }); continue; }
     const first = x.t < o.t ? x : o, late = x.up > o.up ? x : o;
-    out.set(x.id, { ...first, m: x.t === o.t ? { ...o.m, ...x.m } : { ...first.m }, f: x.t === o.t ? Math.max(x.f ?? 0, o.f ?? 0) : first.f, last: late.last, up: late.up, peak: Math.max(x.peak, o.peak), low: Math.min(x.low, o.low), hit: x.hit && o.hit ? Math.min(x.hit, o.hit) : x.hit ?? o.hit });
+    out.set(x.id, { ...first, dev: first.dev ?? late.dev, tr: first.tr ?? (x.t === o.t ? o.tr ?? x.tr : undefined), m: x.t === o.t ? { ...o.m, ...x.m } : { ...first.m }, f: x.t === o.t ? Math.max(x.f ?? 0, o.f ?? 0) : first.f, last: late.last, up: late.up, peak: Math.max(x.peak, o.peak), low: Math.min(x.low, o.low), hit: x.hit && o.hit ? Math.min(x.hit, o.hit) : x.hit ?? o.hit });
   }
   return [...out.values()].sort((p, q) => q.t - p.t);
 }
 
-/** Tanda risiko yang diuji di rapor. null = tidak terbaca saat dicatat. */
+/** Tanda risiko yang diuji di rapor. null = tidak terbaca saat dicatat. Selain baris launchpad, hanya koin launchpad yang dihitung (lihat `signs`), karena sisanya sudah pasti digugurkan dan hasilnya jauh lebih buruk. */
 export const SIGNS: [label: string, test: (t: NonNullable<Call["tr"]>) => boolean | null][] = [
   ["Likuiditas tidak terkunci penuh", (t) => (t.sc && t.sc.lock !== null ? t.sc.lock < LIMIT.lock : null)],
   ["Dompet terhubung memegang 10% ke atas", (t) => (t.sc ? t.sc.ins >= LIMIT.insiderWarn : null)],
@@ -69,11 +81,23 @@ export const SIGNS: [label: string, test: (t: NonNullable<Call["tr"]>) => boolea
   ["Pembuat pernah merilis 100 koin ke atas", (t) => (t.made === null ? null : t.made >= LIMIT.factory)],
   ["Tidak lewat launchpad", (t) => !t.lp],
 ];
-/** Berapa banyak koin yang jatuh 80% ke atas, dengan dan tanpa tiap tanda. Call dan koin acak dihitung bersama. */
-export function signs(all: Call[], now: number) {
-  const done = all.filter((x) => x.tr && now - x.t >= 60 * MIN && x.m[60] !== undefined);
-  const cut = (a: Call[]) => ({ n: a.length, dead: a.filter((x) => x.low <= 0.2 * x.mc0).length });
-  return SIGNS.map(([label, test]) => ({ label, yes: cut(done.filter((x) => test(x.tr!) === true)), no: cut(done.filter((x) => test(x.tr!) === false)) }));
+/** Koin uji: dipindai saat itu juga, lalu harganya diikuti satu jam. */
+export interface Probe { id: string; made: number | null; lp: boolean; lock: number | null; ins: number; max: number; dead: boolean }
+/** Berapa banyak koin yang jatuh 80% ke atas, dengan dan tanpa tiap tanda. Call, koin acak, dan koin uji dihitung bersama. */
+export function signs(all: Call[], now: number, probes: Probe[] = []) {
+  // satu koin dihitung sekali, dan yang punya pindaian menang
+  const probed = new Set(probes.map((x) => x.id));
+  const done = all.filter((x) => x.tr && now - x.t >= 60 * MIN && x.m[60] !== undefined && (x.tr.sc || !probed.has(x.id)));
+  const had = new Set(done.map((x) => x.id));
+  const rows = [
+    ...done.map((x) => ({ tr: x.tr!, dead: x.low <= 0.2 * x.mc0 })),
+    ...probes.filter((x) => !had.has(x.id)).map((x) => ({ tr: { made: x.made, grad: 0, bal: null, top: null, lp: x.lp, sc: { at: 0, lock: x.lock, ins: x.ins, net: 0, max: x.max, trap: false, past: 0 } }, dead: x.dead })),
+  ];
+  const cut = (a: typeof rows) => ({ n: a.length, dead: a.filter((x) => x.dead).length });
+  return SIGNS.map(([label, test], i) => {
+    const pool = i === SIGNS.length - 1 ? rows : rows.filter((x) => x.tr.lp);
+    return { label, yes: cut(pool.filter((x) => test(x.tr) === true)), no: cut(pool.filter((x) => test(x.tr) === false)) };
+  });
 }
 
 export interface Stats { n: number; med: number | null; twice: number; half: number; hit: number }

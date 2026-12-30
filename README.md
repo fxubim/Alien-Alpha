@@ -27,6 +27,8 @@ Uji: `npm test` dan `npm run typecheck`.
 - Batasnya dipilih dari uji maju 29 Des 2026: 159 koin dipindai lalu diikuti satu jam. Jatuh 80% ke atas: tanpa launchpad 29 dari 44, lewat launchpad 42 dari 115, dan yang lolos semua batas 23 dari 80. Batas dan hasil memakai data yang sama, jadi angka ini belum bukti. Banyaknya koin milik pembuat tidak konsisten membedakan hasil, jadi hanya memotong skor.
 - Pembuat yang koinnya pernah terekam habis likuiditasnya diingat 30 hari, dan koin berikutnya ditolak.
 - `lib/calls.ts` mencatat hasil setiap call dan satu koin acak sebagai pembanding.
+- Catatan sebelum saringan keamanan dilengkapi robot (`fillOld`): alamat pembuat, launchpad, dan jumlah koin pembuat, karena nilainya hampir tidak berubah. Sebaran pemegang dan kunci likuiditas dibiarkan kosong, karena pindaian hari ini sudah melihat hasilnya. Pembuat yang koin lamanya terekam habis likuiditasnya masuk daftar hitam.
+- `config/uji.json` berisi 159 koin uji 29 Des 2026 yang dipindai saat itu juga lalu diikuti satu jam. Isinya menambah tabel tanda risiko di Rapor, tidak mengubah skor.
 - `lib/pda.ts` menghitung alamat pendamping KOL. Alamat utama mereka dibanjiri kiriman spam, alamat pendamping hanya disentuh saat mereka berdagang.
 - Robot menulis `state.json` ke cabang `data` tiap 5 menit. Web membacanya lewat `/api/robot`.
 - Satu putaran robot berjalan 5,5 jam. Jadwal GitHub sering terlewat, jadi jadwal yang datang saat robot masih jalan mengantre dan langsung menyambung.

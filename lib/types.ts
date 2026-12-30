@@ -90,8 +90,9 @@ export interface Call {
   rv: number; // versi aturan saat call dibuat
   hit: number | null; // kapan menyentuh $1M
   dev?: string;
+  /** late = riwayat pembuatnya baru diisi belakangan, pada waktu itu. */
   /** Ciri risiko saat dicatat, untuk menguji belakangan tanda mana yang benar-benar membedakan hasil. */
-  tr?: { made: number | null; grad: number; bal: number | null; top: number | null; lp: boolean; sc?: Scan };
+  tr?: { made: number | null; grad: number; bal: number | null; top: number | null; lp: boolean; sc?: Scan; late?: number };
   f?: number; // sampai menit ke berapa riwayat harganya sudah dilengkapi
 }
 

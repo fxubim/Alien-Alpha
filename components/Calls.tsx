@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import probes from "@/config/uji.json";
 import { RULES, signs, stats, type Stats } from "@/lib/calls";
 import { age, int, pct, times, usd } from "@/lib/format";
 import { CALL_HIGH, CALL_LOW, FOCUS, REF, rugged } from "@/lib/score";
@@ -62,7 +63,7 @@ function Rapor({ s }: { s: State }) {
   const ok = (x: Call) => all === "semua" || x.rv === RULES, a = stats(s.calls.filter(ok), s.now), b = stats(s.control.filter(ok), s.now);
   const p = (x: number, n: number) => (n ? `${Math.round((x / n) * 100)}%` : "–"), m = (x: number | null) => (x === null ? "–" : pct(x));
   const bars: [string, (q: Stats) => number][] = [["Pernah naik 2×", (q) => q.twice], ["Pernah turun separuh", (q) => q.half], ["Menyentuh $1M", (q) => q.hit]];
-  const tested = signs([...s.calls, ...s.control].filter(ok), s.now).filter((x) => x.yes.n >= 5 && x.no.n >= 5), cell = (q: { n: number; dead: number }) => <td>{p(q.dead, q.n)} <small>dari {int(q.n)} koin</small></td>;
+  const tested = signs([...s.calls, ...s.control].filter(ok), s.now, all === "semua" ? probes : []).filter((x) => x.yes.n >= 5 && x.no.n >= 5), cell = (q: { n: number; dead: number }) => <td>{p(q.dead, q.n)} <small>dari {int(q.n)} koin</small></td>;
   return <div className="rapor">
     <Seg label="Aturan skor" value={all} set={setAll} items={[["semua", "Semua catatan"], ["kini", "Aturan skor terbaru saja"]]} />
     <p>Setiap call ditemani satu koin acak yang sama-sama ramai tapi tidak dipilih. Kalau call tidak lebih baik dari koin acak, skornya belum berguna.</p>
@@ -73,7 +74,7 @@ function Rapor({ s }: { s: State }) {
     </tbody></table></div>
     {a.n < 30 && <p className="mut">Baru {a.n} call yang bisa dinilai. Tunggu minimal 30 sebelum percaya angkanya.</p>}
     <h3>Apakah tanda risikonya berguna?</h3>
-    <p>Bagian koin yang jatuh 80% ke atas setelah dicatat, dengan dan tanpa tiap tanda. Call dan koin acak dihitung bersama.</p>
+    <p>Bagian koin yang jatuh 80% ke atas setelah dicatat, dengan dan tanpa tiap tanda. Call dan koin acak dihitung bersama{all === "semua" ? `, ditambah ${probes.length} koin uji dari 29 Des 2026` : ""}. Pada catatan dari sebelum saringan keamanan dipasang, riwayat pembuat diisi belakangan dan sebaran pemegangnya dikosongkan. Selain baris launchpad, hanya koin launchpad yang dihitung.</p>
     {tested.length ? <div className="scroll"><table><thead><tr><th>Tanda saat dicatat</th><th>Ada tandanya</th><th>Tidak ada</th></tr></thead><tbody>{tested.map((x) => <tr key={x.label}><td>{x.label}</td>{cell(x.yes)}{cell(x.no)}</tr>)}</tbody></table></div>
       : <p className="mut">Mulai terisi setelah ada minimal lima koin dengan tanda itu dan lima tanpa, semuanya sudah lewat 1 jam.</p>}
     <p className="mut">Dihitung dari catatan 7 hari terakhir, belum dikurangi biaya dan selisih harga saat jual beli. Menit yang terlewat robot dilengkapi dari riwayat harga GeckoTerminal.</p>

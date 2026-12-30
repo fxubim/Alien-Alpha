@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import kol from "../config/kol.json";
-import { backfill, type Candle, follow, gapAt, mergeCalls, newCall, signs, stats } from "../lib/calls";
+import { backfill, type Candle, fillOld, follow, gapAt, mergeCalls, newCall, signs, stats } from "../lib/calls";
 import { awake, Engine, every } from "../lib/engine";
 import { decode58, encode58, tradeAccounts } from "../lib/pda";
 import { checks, toScan } from "../lib/risk";
 import { alive, analyze, blocks, HOUR, MIN, toCoin } from "../lib/score";
 import { notable, rankTrend } from "../lib/trend";
-import type { Coin, Scan } from "../lib/types";
+import type { Coin, Call, Scan } from "../lib/types";
 import { matchTrades, netWallets, parseTrade, pickSmart, SOL } from "../lib/wallets";
 
 const now = 1_800_000_000_000;
@@ -94,6 +94,40 @@ describe("pembuat dan keamanan", () => {
     const row = signs([a, b, late], now + 2 * HOUR).find((x) => x.label.startsWith("Dompet terhubung"))!;
     expect([row.yes, row.no]).toEqual([{ n: 1, dead: 1 }, { n: 1, dead: 0 }]);
   });
+});
+
+describe("catatan lama", () => {
+  const old = (o: Partial<Call> = {}): Call => ({ ...newCall(coin(), now, "robot", 0, ""), tr: undefined, dev: undefined, ...o });
+  it("riwayat pembuat diisi belakangan, sebaran pemegang tetap kosong, dan ciri asli tidak ditimpa", () => {
+    const x = old(), c = { ...coin({ dev: "d", audit: { ...raw().audit, devMints: 7 } }), sc: scan() };
+    expect(fillOld(x, c, now)).toBeUndefined();
+    expect(x).toMatchObject({ dev: "d", tr: { made: 7, lp: true, top: null, bal: null, late: now } });
+    expect(x.tr!.sc).toBeUndefined();
+    const y = newCall(coin(), now, "robot", 0, ""), was = structuredClone(y.tr);
+    fillOld(y, c, now);
+    expect(y.tr).toEqual(was);
+    expect(mergeCalls([old()], [x])[0].tr).toEqual(x.tr);
+  });
+  it("pembuat dari catatan lama yang likuiditasnya habis masuk daftar hitam", async () => {
+    const t = Date.now(), e = new Engine({ by: "robot", kols: [] });
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([raw({ dev: "jahat" })])));
+    e.seed({ calls: [old({ id: raw().id, t: t - 5 * HOUR, last: 0, up: t - HOUR })] });
+    await e.stepOld();
+    vi.unstubAllGlobals();
+    expect(e.save().burnt).toEqual([["jahat", t - HOUR]]);
+  });
+  it("koin uji menambah tabel tanda risiko, tanpa menghitung koin yang sama dua kali", () => {
+    const x = follow60(), p = (id: string, dead: boolean) => ({ id, made: 1, lp: false, lock: 100, ins: 0, max: 3, dead });
+    const row = signs([x], now + 2 * HOUR, [p(x.id, true), p("lain", true)]).find((r) => r.label === "Tidak lewat launchpad")!;
+    expect([row.yes, row.no]).toEqual([{ n: 1, dead: 1 }, { n: 1, dead: 0 }]);
+    const bare = follow60();
+    delete bare.tr!.sc;
+    const one = signs([bare], now + 2 * HOUR, [p(bare.id, true)]).at(-1)!;
+    expect([one.yes.n, one.no.n]).toEqual([1, 0]); // catatan tanpa pindaian kalah dari koin uji yang sama
+    const lock = signs([x], now + 2 * HOUR, [p("lain", true)]).find((r) => r.label.startsWith("Pembuat pernah merilis 100"))!;
+    expect(lock.yes.n + lock.no.n).toBe(1); // yang tanpa launchpad tidak ikut
+  });
+  function follow60() { const x = newCall(coin(), now, "robot", 0, ""); follow(x, { ...coin(), up: now + 61 * MIN }); return x; }
 });
 
 describe("jadwal baca ulang", () => {

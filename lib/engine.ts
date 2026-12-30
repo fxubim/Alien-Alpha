@@ -1,4 +1,4 @@
-import { backfill, type Candle, follow, gapAt, KEEP, mergeCalls, newCall } from "./calls";
+import { backfill, type Candle, fillOld, follow, gapAt, KEEP, mergeCalls, newCall } from "./calls";
 import { ACTIVE, alive, analyze, DAY, FLOOR, HOUR, MIN, REF, rugged, toCoin } from "./score";
 import { tradeAccounts } from "./pda";
 import { SCAN_OLD, toScan } from "./risk";
@@ -160,7 +160,7 @@ export class Engine {
     this.loop(() => this.stepGt(), 200);
     this.loop(() => this.stepNap(), 200);
     this.loop(() => this.stepRug(), 200);
-    if (this.o.by === "robot") this.loop(() => this.stepFill(), 5_000);
+    if (this.o.by === "robot") { this.loop(() => this.stepFill(), 5_000); this.loop(() => this.stepOld(), 10 * MIN); }
     this.loop(async () => this.publish(), 2_000);
   }
   stop() {
@@ -435,6 +435,19 @@ export class Engine {
     this.lastGt.set(mint, now);
     const j = await this.gt.call<any>(`${GT}pools/${this.pools.get(mint)}/trades?trade_volume_in_usd_greater_than=20`);
     for (const t of matchTrades(j.data, mint, this.known())) if (!this.trades.has(t.id + t.w)) this.addTrade(t);
+  }
+
+  /** Isi riwayat pembuat pada catatan lama, lalu ingat pembuat yang koinnya sudah terekam habis. */
+  async stepOld() {
+    const old = [...this.calls, ...this.control].filter((x) => !x.tr).slice(0, 100);
+    if (!old.length) return;
+    const raw = await this.tokens(`search?query=${old.map((x) => x.id).join(",")}`), now = Date.now();
+    const by = new Map((Array.isArray(raw) ? raw : []).map((t) => [t?.id, toCoin(t, now)] as const));
+    for (const x of old) {
+      const c = by.get(x.id), dev = c && fillOld(x, c, now);
+      if (dev) this.burnt.set(dev, Math.max(x.up, this.burnt.get(dev) ?? 0));
+    }
+    this.o.log?.(`catatan lama dilengkapi: ${old.filter((x) => x.tr).length} dari ${old.length}`);
   }
 
   /** Lengkapi menit yang terlewat saat robot tidak jalan, dari riwayat harga GeckoTerminal. */
