@@ -33,7 +33,7 @@ describe("skor dan call", () => {
     const bad: any[] = [
       { mcap: 1_200_000 }, { firstPool: { createdAt: new Date(now - 25 * HOUR).toISOString() } }, { firstPool: { createdAt: new Date(now - MIN).toISOString() } },
       { audit: { ...raw().audit, mintAuthorityDisabled: undefined } }, { audit: { ...raw().audit, topHoldersPercentage: 60 } }, { audit: { ...raw().audit, topHoldersPercentage: undefined } },
-      { stats5m: s({ priceChange: -30 }) }, { liquidity: 1000 }, { launchpad: undefined }, { audit: { ...raw().audit, devMints: 2825 } },
+      { stats5m: s({ priceChange: -30 }) }, { liquidity: 1000 }, { launchpad: undefined },
     ];
     for (const b of bad) { expect(blocks(coin(b), now).length).toBeGreaterThan(0); expect(analyze(coin(b), now).verdict).toBe("lewat"); }
   });
@@ -79,9 +79,12 @@ describe("pembuat dan keamanan", () => {
     expect(seen({ ...coin(), burn: true }).blocks[0]).toContain("likuiditasnya habis");
     expect(seen({ ...coin(), sus: true }).verdict).toBe("lewat");
   });
-  it("pembuat yang merilis banyak koin ditolak walau sebagian lulus ke bursa", () => {
+  it("pembuat yang merilis 100 koin ke atas diperingatkan dan kehilangan poin, tapi tidak digugurkan", () => {
     const tone = (devMints: number | undefined, devMigrations = 0) => checks(coin({ audit: { ...raw().audit, devMints, devMigrations } }))[0].tone;
-    expect([tone(1), tone(4, 2), tone(30, 6), tone(99), tone(100, 40), tone(undefined)]).toEqual(["none", "none", "warn", "warn", "bad", "warn"]);
+    expect([tone(1), tone(4, 2), tone(30, 6), tone(99), tone(100, 40), tone(undefined)]).toEqual(["none", "none", "none", "none", "warn", "warn"]);
+    const mass = seen(coin({ audit: { ...raw().audit, devMints: 2825 } })), solo = seen(coin());
+    expect(mass.blocks).toEqual([]);
+    expect(solo.score - mass.score).toBe(5);
   });
   it("rapor tanda risiko memakai ciri saat dicatat dan menolak pindaian yang terlambat", () => {
     const made = (sc: Scan | undefined, end: number) => { const c = coin(); c.sc = sc; const x = newCall(c, now, "robot", 0, ""); follow(x, { ...coin({ mcap: end }), sc: undefined, up: now + 61 * MIN }); return x; };

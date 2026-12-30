@@ -79,7 +79,7 @@ export function analyze(c: Coin, now: number, wallets = { kol: 0, smart: 0 }): R
     { k: "organik", label: "Pembeli organik", max: 15, got: 9 * ramp(c.org, 0, 60) + 6 * lramp(c.h1.ob || 0.1, 2, 60), note: `Skor organik ${c.org.toFixed(0)} dari 100` },
     { k: "likuiditas", label: "Likuiditas", max: 10, got: 5 * ramp(ratio, 0.05, 0.2) + 5 * lramp(c.liq, 4_000, 40_000), note: `${usd(c.liq)}, ${(ratio * 100).toFixed(0)}% dari market cap` },
     { k: "aman", label: "Sebaran koin", max: 10, got: 5 * (1 - ramp(c.top ?? 45, 14, 40)) + 5 * (rest.length ? rest.reduce((a, x) => a + tone(x.tone), 0) / rest.length : 0), note: `Para pemegang terbesar ${c.top === null ? "tidak diketahui" : `menguasai ${c.top.toFixed(0)}%`}, ${rest.filter((x) => x.tone === "ok").length} dari ${rest.length} pemeriksaan aman` },
-    { k: "dev", label: "Rekam jejak pembuat", max: 5, got: dev.tone === "bad" || c.devMints === null ? 0 : 5 * (1 - lramp(c.devMints, 1, 20)), note: dev.note },
+    { k: "dev", label: "Rekam jejak pembuat", max: 5, got: dev.tone === "none" ? 5 : 0, note: dev.note },
     { k: "harga", label: "Arah harga", max: 10, got: 5 * ramp(c.h1.pc, -10, 60) + 5 * ramp(c.m5.pc, -8, 10) * (1 - 0.7 * ramp(c.m5.pc, 60, 200)), note: `${pct(c.m5.pc)} dalam 5 menit, ${pct(c.h1.pc)} dalam 1 jam` },
   ];
   if (net !== 0) parts.push({ k: "dompet", label: "KOL dan smart wallet", max: 10, got: Math.max(-10, Math.min(10, wallets.kol * 5 + wallets.smart * 4)), note: net > 0 ? `${net} lebih banyak yang beli` : `${-net} lebih banyak yang jual` });

@@ -65,7 +65,7 @@ export const SIGNS: [label: string, test: (t: NonNullable<Call["tr"]>) => boolea
   ["Likuiditas tidak terkunci penuh", (t) => (t.sc && t.sc.lock !== null ? t.sc.lock < LIMIT.lock : null)],
   ["Dompet terhubung memegang 10% ke atas", (t) => (t.sc ? t.sc.ins >= LIMIT.insiderWarn : null)],
   ["Satu dompet memegang 8% ke atas", (t) => (t.sc ? t.sc.max >= LIMIT.holderWarn : null)],
-  ["Pembuat pernah merilis lebih dari 5 koin", (t) => (t.made === null ? null : t.made > LIMIT.serial)],
+  ["Pembuat pernah merilis lebih dari 5 koin", (t) => (t.made === null ? null : t.made > 5)],
   ["Pembuat pernah merilis 100 koin ke atas", (t) => (t.made === null ? null : t.made >= LIMIT.factory)],
   ["Tidak lewat launchpad", (t) => !t.lp],
 ];

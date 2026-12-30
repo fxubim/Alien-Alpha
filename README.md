@@ -24,6 +24,7 @@ Uji: `npm test` dan `npm run typecheck`.
 - `lib/engine.ts` adalah satu mesin untuk dua tempat: browser pengunjung (data langsung) dan robot GitHub Actions (mencatat saat web tidak dibuka).
 - `lib/score.ts` berisi syarat wajib, skor, dan kalimat analisa. Ini aturan hitung, bukan model AI, dan bobotnya belum teruji.
 - `lib/risk.ts` memeriksa pembuat dan keamanan: banyaknya koin yang pernah dirilis pembuatnya, sisa kepemilikannya, kunci likuiditas, kelompok dompet yang saling terhubung, pemegang terbesar di luar pool, dan jebakan kontrak. Empat yang terakhir dibaca dari RugCheck. Tanpa pindaian berumur di bawah 15 menit, koin tidak bisa jadi call, jadi kalau RugCheck mati, call berhenti. Aturan yang sama ada di `engine/risk.js` milik Alien Call.
+- Batasnya dipilih dari uji maju 29 Des 2026: 159 koin dipindai lalu diikuti satu jam. Jatuh 80% ke atas: tanpa launchpad 29 dari 44, lewat launchpad 42 dari 115, dan yang lolos semua batas 23 dari 80. Batas dan hasil memakai data yang sama, jadi angka ini belum bukti. Banyaknya koin milik pembuat tidak konsisten membedakan hasil, jadi hanya memotong skor.
 - Pembuat yang koinnya pernah terekam habis likuiditasnya diingat 30 hari, dan koin berikutnya ditolak.
 - `lib/calls.ts` mencatat hasil setiap call dan satu koin acak sebagai pembanding.
 - `lib/pda.ts` menghitung alamat pendamping KOL. Alamat utama mereka dibanjiri kiriman spam, alamat pendamping hanya disentuh saat mereka berdagang.

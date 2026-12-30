@@ -4,7 +4,7 @@ import type { Check, Coin, Scan } from "./types";
  * Batas aman. Yang "bad" menggugurkan koin, yang "warn" hanya memotong skor dan ditampilkan.
  * Tiga yang pertama soal kemampuan: selama itu benar, pembuat BISA menguras pembeli. Sisanya kebiasaan yang diukur dari catatan.
  */
-export const LIMIT = { lock: 90, insider: 30, insiderWarn: 10, holder: 15, holderWarn: 8, devBal: 10, devBalWarn: 4, factory: 100, serial: 5 };
+export const LIMIT = { lock: 90, insider: 30, insiderWarn: 10, holder: 15, holderWarn: 8, devBal: 10, devBalWarn: 4, factory: 100 };
 /** Hasil pindai lebih tua dari ini tidak boleh jadi dasar call. */
 export const SCAN_OLD = 15 * 60_000;
 
@@ -37,17 +37,17 @@ export function toScan(r: any, now: number): Scan | null {
 const n = (x: number) => x.toLocaleString("id-ID", { maximumFractionDigits: x < 10 ? 1 : 0 });
 
 /**
- * Rekam jejak pembuat. Yang membedakan hasil adalah banyaknya koin, bukan yang lulus ke bursa: dari 96 koin launchpad yang tercatat
- * 27 sampai 29 Des 2026, 14 dari 17 koin milik pembuat 100 koin ke atas jatuh 80% ke atas, dibanding 38 dari 79 sisanya.
+ * Rekam jejak pembuat. Banyaknya koin hanya jadi peringatan, bukan penggugur, karena buktinya berlawanan: di catatan lama koin milik
+ * pembuat 100 koin ke atas lebih sering jatuh 80% (14 dari 17, sisanya 38 dari 79), tapi di uji maju 29 Des 2026 lebih jarang (3 dari 24, sisanya 39 dari 91).
  */
 export function devCheck(c: Coin): Check {
   const k = "dev", label = "Rekam jejak pembuat", made = Math.max(c.devMints ?? 0, c.sc?.past ?? 0), grad = c.devGrad ?? 0;
   const hist = `Merilis ${n(made)} koin, ${grad ? n(grad) : "belum ada"} yang lulus ke bursa`;
   if (c.burn) return { k, label, tone: "bad", note: "Koin lain dari pembuat ini pernah terekam likuiditasnya habis" };
-  if (made >= LIMIT.factory) return { k, label, tone: "bad", note: `${hist}. Ini pabrik koin` };
+  if (made >= LIMIT.factory) return { k, label, tone: "warn", note: `${hist}. Pembuatnya merilis koin secara massal` };
   if (c.devMints === null) return { k, label, tone: "warn", note: "Riwayat pembuatnya belum terbaca" };
   if (made <= 1) return { k, label, tone: "none", note: "Koin pertama dari dompet ini, jadi belum ada rekam jejak" };
-  return { k, label, tone: made > LIMIT.serial ? "warn" : "none", note: hist };
+  return { k, label, tone: "none", note: hist };
 }
 
 /** Semua pemeriksaan keamanan, satu sumber untuk syarat wajib, skor, dan tampilan. */
